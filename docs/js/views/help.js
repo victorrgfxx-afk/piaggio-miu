@@ -1,46 +1,150 @@
 import { icon } from '../icons.js';
 
-// Schema interfetei: ESP32 DevKit + L9637D, legata la mufa de diagnoza a scuterului.
-const WIRING = `<svg viewBox="0 0 860 450" role="img" aria-label="Schema de conectare ESP32 - L9637D - mufa de diagnoză MIU" style="width:100%;height:auto;font-family:Inter,system-ui,sans-serif">
+// Schema completa: mufa scuterului -> cablu Fiat 3 pini -> mufa OBD2 tata -> F1, D1, buck, J1 -> ESP32 + L9637D (+ NTC optional).
+// Pinii L9637D sunt in ordinea fizica a capsulei SO-8 (1-4 pe stanga, 8-5 pe dreapta).
+const WIRING = `<svg viewBox="0 0 1170 596" role="img" aria-label="Schema completă de conectare: mufa scuterului, cablul Fiat 3 pini, mufa OBD2, siguranța, dioda, convertorul 12 V la 5 V, ESP32, L9637D și senzorul NTC opțional" style="display:block;width:100%;height:auto;font-family:Inter,system-ui,sans-serif">
   <style>
     .wz-bx{fill:var(--card-a);stroke:var(--ink-3);stroke-width:1.4}
+    .wz-bx2{fill:var(--card-b);stroke:var(--ink-3);stroke-width:1.4}
+    .wz-opt{fill:none;stroke:var(--ink-3);stroke-width:1.3;stroke-dasharray:6 5}
     .wz-chip{fill:var(--dark-b)}
-    .wz-w{fill:none;stroke:var(--ink-1);stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
-    .wz-w2{fill:none;stroke:var(--ink-3);stroke-width:1.6;stroke-dasharray:5 4}
-    .wz-t{font-size:13px;fill:var(--ink-1);font-weight:600}
-    .wz-s{font-size:11.5px;fill:var(--ink-3)}
-    .wz-pn{font-size:10.5px;fill:var(--on-dark-1);font-weight:600}
-    .wz-jn{fill:var(--ink-1)}
+    .wz-12,.wz-5,.wz-33,.wz-k,.wz-g,.wz-sg{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+    .wz-12{stroke:var(--bad)}.wz-5{stroke:var(--ok)}.wz-33{stroke:var(--info)}.wz-k{stroke:var(--warn)}
+    .wz-g{stroke:var(--ink-1);stroke-width:2.6}.wz-sg{stroke:var(--ink-2)}
+    .wz-c{fill:none;stroke:var(--ink-1);stroke-width:1.8;stroke-linecap:round}
+    .wz-f{fill:var(--ink-1)}.wz-fs{fill:var(--ink-2)}
+    .wz-t{font-size:13.5px;fill:var(--ink-1);font-weight:600}
+    .wz-s{font-size:12px;fill:var(--ink-2)}
+    .wz-x{font-size:11px;fill:var(--ink-3)}
+    .wz-pn{font-size:11.5px;fill:var(--on-dark-1);font-weight:600}
+    .wz-nc{opacity:.5}
   </style>
-  <rect class="wz-bx" x="20" y="100" width="190" height="250" rx="18"/>
-  <text class="wz-t" x="40" y="128">ESP32 DevKit</text><text class="wz-s" x="40" y="146">WROOM-32</text>
-  <text class="wz-s" x="40" y="180">GPIO16 (RX)</text><text class="wz-s" x="40" y="244">3V3</text><text class="wz-s" x="40" y="276">GPIO17 (TX)</text>
-  <text class="wz-s" x="40" y="308">GND</text><text class="wz-s" x="40" y="336">5V / VIN</text>
-  <rect class="wz-chip" x="360" y="150" width="150" height="160" rx="12"/>
-  <text class="wz-t" x="435" y="140" text-anchor="middle">L9637D</text>
-  <text class="wz-pn" x="372" y="180">1 RX</text><text class="wz-pn" x="372" y="212" opacity=".55">2 LO</text><text class="wz-pn" x="372" y="244">3 VCC</text><text class="wz-pn" x="372" y="276">4 TX</text>
-  <text class="wz-pn" x="498" y="180" text-anchor="end" opacity=".55">LI 8</text><text class="wz-pn" x="498" y="212" text-anchor="end">VS 7</text><text class="wz-pn" x="498" y="244" text-anchor="end">K 6</text><text class="wz-pn" x="498" y="276" text-anchor="end">GND 5</text>
-  <path class="wz-w" d="M210 176 H360"/><path class="wz-w" d="M210 240 H360"/><path class="wz-w" d="M210 272 H360"/>
-  <path class="wz-w" d="M210 304 H250 V380 H580 V272 H510"/>
-  <path class="wz-w" d="M510 208 H600 V70 H720"/><path class="wz-w" d="M736 70 H740"/>
-  <path d="M736 61 L722 70 L736 79 Z" class="wz-jn"/><path class="wz-w" d="M720 60 V80"/>
-  <text class="wz-s" x="682" y="52">1N4007</text>
-  <path class="wz-w" d="M600 120 H620"/><path class="wz-w" d="M620 108 V132 M628 108 V132"/><path class="wz-w" d="M628 120 H648"/>
-  <path class="wz-w" d="M648 112 V128 M653 115 V125 M658 118 V122"/>
-  <text class="wz-s" x="606" y="100">100 nF</text>
-  <rect x="632" y="160" width="16" height="44" rx="3" fill="none" stroke="var(--ink-1)" stroke-width="1.6"/>
-  <path class="wz-w" d="M640 160 V150 H600"/><path class="wz-w" d="M640 204 V240"/>
-  <text class="wz-s" x="654" y="180">510 Ω</text><text class="wz-s" x="654" y="196">0,5 W</text>
-  <path class="wz-w" d="M510 240 H700"/>
-  <circle class="wz-jn" cx="600" cy="150" r="3.2"/><circle class="wz-jn" cx="600" cy="120" r="3.2"/><circle class="wz-jn" cx="640" cy="240" r="3.2"/>
-  <rect class="wz-bx" x="700" y="210" width="140" height="80" rx="16"/>
-  <text class="wz-t" x="716" y="238">Mufa MIU</text><text class="wz-s" x="716" y="257">pinul K</text><text class="wz-s" x="716" y="274">pinul de masă</text>
-  <rect class="wz-bx" x="740" y="40" width="100" height="60" rx="14"/>
-  <text class="wz-t" x="754" y="66">+12 V</text><text class="wz-s" x="754" y="84">siguranță 1 A</text>
-  <path class="wz-w2" d="M580 380 H770 V290"/>
-  <rect class="wz-bx" x="40" y="392" width="150" height="44" rx="12"/>
-  <text class="wz-s" x="58" y="418">buck 12 V → 5 V</text>
-  <path class="wz-w2" d="M115 350 V392"/>
+
+  <!-- legenda -->
+  <path class="wz-12" d="M250 14 H268"/><text class="wz-x" x="274" y="18">+12 V</text>
+  <path class="wz-5" d="M318 14 H336"/><text class="wz-x" x="342" y="18">5 V</text>
+  <path class="wz-33" d="M374 14 H392"/><text class="wz-x" x="398" y="18">3,3 V</text>
+  <path class="wz-k" d="M440 14 H458"/><text class="wz-x" x="464" y="18">linia K</text>
+  <path class="wz-g" d="M512 14 H530"/><text class="wz-x" x="536" y="18">masă</text>
+  <path class="wz-sg" d="M574 14 H592"/><text class="wz-x" x="598" y="18">semnal</text>
+  <circle class="wz-f" cx="650" cy="14" r="3.2"/><text class="wz-x" x="658" y="18">legătură</text>
+  <path class="wz-c" d="M712 10 L720 18 M712 18 L720 10"/><text class="wz-x" x="726" y="18">neconectat</text>
+
+  <!-- convertorul 12 V -> 5 V -->
+  <rect class="wz-bx" x="40" y="30" width="190" height="106" rx="14"/>
+  <text class="wz-t" x="54" y="54">Buck LM2596</text>
+  <text class="wz-x" x="54" y="72">12 V → 5,0 V</text>
+  <text class="wz-x" x="54" y="88">reglat la 5,0 V</text>
+  <text class="wz-x" x="54" y="104">înainte de ESP32</text>
+  <text class="wz-x" x="222" y="64" text-anchor="end">IN+</text>
+  <text class="wz-x" x="48" y="124">IN− / OUT−</text>
+  <text class="wz-x" x="170" y="129" text-anchor="middle">OUT+</text>
+
+  <!-- +12 V: OBD 16 -> F1 -> D1 -> +12 V protejat -->
+  <path class="wz-12" d="M230 60 H744"/>
+  <text class="wz-s" x="250" y="52" style="fill:var(--bad)">+12 V protejat</text>
+  <path class="wz-f" d="M770 50 L746 60 L770 70 Z"/><path class="wz-c" d="M744 49 V71"/>
+  <text class="wz-s" x="757" y="40" text-anchor="middle">D1 1N4007</text>
+  <text class="wz-x" x="744" y="86" text-anchor="middle">bandă</text>
+  <path class="wz-12" d="M770 60 H800"/>
+  <rect class="wz-c" x="800" y="52" width="44" height="16" rx="3"/><path class="wz-c" d="M800 60 H844"/>
+  <text class="wz-s" x="822" y="40" text-anchor="middle">F1 1 A</text>
+  <path class="wz-12" d="M844 60 H880"/>
+
+  <!-- VS (pin 7) si C2 -->
+  <path class="wz-12" d="M580 312 H640 V60"/>
+  <path class="wz-12" d="M640 170 H612 V184"/>
+  <path class="wz-c" d="M600 184 H624 M600 192 H624 M612 192 V204 M600 204 H624 M605 209 H619 M610 214 H614"/>
+  <text class="wz-s" x="594" y="190" text-anchor="end">C2</text><text class="wz-x" x="594" y="204" text-anchor="end">100 nF</text>
+
+  <!-- R1 intre K si +12 V protejat -->
+  <path class="wz-12" d="M700 60 V156"/>
+  <rect class="wz-c" x="693" y="156" width="14" height="56" rx="3"/>
+  <path class="wz-k" d="M700 212 V344"/>
+  <text class="wz-s" x="714" y="180">R1 510 Ω</text><text class="wz-x" x="714" y="195">0,5 W (sau 2 × 1 kΩ ‖)</text>
+
+  <!-- linia K: L9637D pin 6 -> OBD 7 -->
+  <path class="wz-k" d="M580 344 H880"/>
+  <text class="wz-x" x="790" y="336" text-anchor="middle" style="fill:var(--warn)">linia K</text>
+
+  <!-- L9637D -->
+  <text class="wz-t" x="505" y="244" text-anchor="middle">L9637D</text>
+  <rect class="wz-chip" x="430" y="256" width="150" height="144" rx="12"/>
+  <text class="wz-pn" x="442" y="284">1 RX</text><text class="wz-pn wz-nc" x="442" y="316">2 LO</text><text class="wz-pn" x="442" y="348">3 VCC</text><text class="wz-pn" x="442" y="380">4 TX</text>
+  <text class="wz-pn wz-nc" x="568" y="284" text-anchor="end">LI 8</text><text class="wz-pn" x="568" y="316" text-anchor="end">VS 7</text><text class="wz-pn" x="568" y="348" text-anchor="end">K 6</text><text class="wz-pn" x="568" y="380" text-anchor="end">GND 5</text>
+  <text class="wz-x" x="505" y="418" text-anchor="middle">SO-8 pe adaptor DIP-8</text>
+  <path class="wz-sg" d="M430 312 H422"/><path class="wz-c" d="M414 308 L422 316 M414 316 L422 308"/>
+  <path class="wz-sg" d="M580 280 H588"/><path class="wz-c" d="M588 276 L596 284 M588 284 L596 276"/>
+
+  <!-- ESP32 -->
+  <rect class="wz-bx" x="30" y="190" width="200" height="330" rx="18"/>
+  <text class="wz-t" x="48" y="224">ESP32 DevKit</text><text class="wz-x" x="48" y="242">WROOM-32</text>
+  <text class="wz-s" x="170" y="208" text-anchor="middle">5V / VIN</text>
+  <text class="wz-s" x="220" y="284" text-anchor="end">GPIO16 · RX2</text>
+  <text class="wz-s" x="220" y="348" text-anchor="end">3V3</text>
+  <text class="wz-s" x="220" y="380" text-anchor="end">GPIO17 · TX2</text>
+  <text class="wz-s" x="220" y="502" text-anchor="end">GPIO34 · D34</text>
+  <text class="wz-s" x="90" y="510" text-anchor="middle">GND</text>
+
+  <!-- J1: 5 V spre ESP32 -->
+  <path class="wz-5" d="M170 136 V146.6 M170 169.4 V190"/>
+  <circle class="wz-c" cx="170" cy="150" r="3.4"/><circle class="wz-c" cx="170" cy="166" r="3.4"/>
+  <rect x="163" y="142" width="14" height="32" rx="4" style="fill:none;stroke:var(--ok);stroke-width:2"/>
+  <text class="wz-s" x="186" y="156">J1</text><text class="wz-x" x="186" y="170">scos când</text><text class="wz-x" x="186" y="183">legi USB</text>
+
+  <!-- ESP32 <-> L9637D -->
+  <path class="wz-sg" d="M230 280 H430"/><path class="wz-fs" d="M336 275 L326 280 L336 285 Z"/>
+  <path class="wz-33" d="M230 344 H430"/>
+  <path class="wz-sg" d="M230 376 H394 A6 6 0 0 1 406 376 H430"/><path class="wz-fs" d="M314 371 L324 376 L314 381 Z"/>
+  <!-- C1 la VCC (pin 3) -->
+  <path class="wz-33" d="M400 344 V392"/>
+  <path class="wz-c" d="M388 392 H412 M388 400 H412 M400 400 V410 M388 410 H412 M393 415 H407 M398 420 H402"/>
+  <text class="wz-s" x="382" y="398" text-anchor="end">C1</text><text class="wz-x" x="382" y="412" text-anchor="end">100 nF</text>
+
+  <!-- senzor NTC (optional) -->
+  <rect class="wz-opt" x="246" y="430" width="206" height="118" rx="12"/>
+  <text class="wz-x" x="444" y="446" text-anchor="end">opțional · ulei</text>
+  <text class="wz-s" x="290" y="450" text-anchor="middle" style="fill:var(--info)">3V3</text>
+  <path class="wz-33" d="M290 455 V462"/>
+  <rect class="wz-c" x="283" y="462" width="14" height="26" rx="3"/>
+  <text class="wz-x" x="304" y="480">R2 2,2 kΩ</text>
+  <path class="wz-sg" d="M230 498 H390 V512 M290 488 V510"/>
+  <rect class="wz-c" x="283" y="510" width="14" height="24" rx="3"/>
+  <path class="wz-c" d="M277 540 L303 507 H308"/>
+  <text class="wz-x" x="316" y="520">NTC 10 kΩ</text><text class="wz-x" x="316" y="534">B3950</text>
+  <path class="wz-c" d="M378 512 H402 M378 520 H402"/>
+  <text class="wz-x" x="408" y="516">C3</text><text class="wz-x" x="408" y="530">100 nF</text>
+
+  <!-- masa comuna -->
+  <path class="wz-g" d="M40 120 H16 V560 H880 M860 560 V536 H880 M90 520 V560 M290 534 V560 M390 520 V560 M580 376 H610 V560"/>
+  <text class="wz-s" x="460" y="582" text-anchor="middle">masă comună</text>
+
+  <!-- noduri -->
+  <circle class="wz-f" cx="640" cy="60" r="3.4"/><circle class="wz-f" cx="700" cy="60" r="3.4"/><circle class="wz-f" cx="640" cy="170" r="3.4"/>
+  <circle class="wz-f" cx="700" cy="344" r="3.4"/><circle class="wz-f" cx="400" cy="344" r="3.4"/><circle class="wz-f" cx="290" cy="498" r="3.4"/>
+  <circle class="wz-f" cx="90" cy="560" r="3.4"/><circle class="wz-f" cx="290" cy="560" r="3.4"/><circle class="wz-f" cx="390" cy="560" r="3.4"/>
+  <circle class="wz-f" cx="610" cy="560" r="3.4"/><circle class="wz-f" cx="860" cy="560" r="3.4"/>
+
+  <!-- mufa OBD2 tata (a interfetei) + mufa OBD2 mama (a cablului Fiat) -->
+  <text class="wz-t" x="946" y="14" text-anchor="middle">OBD2</text>
+  <text class="wz-x" x="913" y="30" text-anchor="middle">tată</text><text class="wz-x" x="966" y="30" text-anchor="middle">mamă</text>
+  <rect class="wz-bx" x="880" y="36" width="66" height="548" rx="10"/>
+  <rect class="wz-bx2" x="946" y="36" width="40" height="548" rx="10"/>
+  <text class="wz-t" x="888" y="64">16</text><text class="wz-x" x="888" y="79">+12 V*</text>
+  <text class="wz-t" x="888" y="348">7</text><text class="wz-x" x="888" y="363">K</text>
+  <text class="wz-t" x="888" y="540">4</text><text class="wz-t" x="888" y="564">5</text><text class="wz-x" x="906" y="553">masă</text>
+
+  <!-- cablul Fiat 3 pini -->
+  <path class="wz-12" d="M986 60 H1056"/><path class="wz-k" d="M986 344 H1056"/><path class="wz-g" d="M986 548 H1056"/>
+  <text class="wz-x" x="1021" y="196" text-anchor="middle">cablu</text><text class="wz-x" x="1021" y="210" text-anchor="middle">Fiat</text><text class="wz-x" x="1021" y="224" text-anchor="middle">3 pini</text>
+
+  <!-- mufa de diagnoza a scuterului -->
+  <text class="wz-t" x="1106" y="28" text-anchor="middle">Scuter · MIU</text>
+  <rect class="wz-bx" x="1056" y="36" width="100" height="548" rx="14"/>
+  <text class="wz-s" x="1066" y="64">+12 V</text><text class="wz-s" x="1066" y="348">K</text><text class="wz-s" x="1066" y="552">masă</text>
+  <text class="wz-x" x="1106" y="180" text-anchor="middle">mufa de</text><text class="wz-x" x="1106" y="194" text-anchor="middle">diagnoză</text><text class="wz-x" x="1106" y="208" text-anchor="middle">cu 3 pini</text>
+  <text class="wz-x" x="1106" y="236" text-anchor="middle">lângă baterie</text><text class="wz-x" x="1106" y="250" text-anchor="middle">sau sub șa</text>
+  <text class="wz-x" x="1106" y="430" text-anchor="middle">ordinea pinilor:</text><text class="wz-x" x="1106" y="444" text-anchor="middle">o verifici cu</text><text class="wz-x" x="1106" y="458" text-anchor="middle">multimetrul</text>
 </svg>`;
 
 // Senzorul propriu de ulei: NTC intre GPIO34 si masa, 2,2 kOhm de la 3V3, 100 nF filtru.
@@ -78,22 +182,38 @@ export default {
   section: 'tools',
   eyebrow: 'Montaj și depanare',
   title: 'Montaj corect din prima.',
-  sub: 'Schema interfeței ESP32 + L9637D, cum găsești pinii mufei de diagnoză, ce date dă MIU și ce faci dacă ceva nu merge.',
+  sub: 'Schema completă, de la mufa scuterului la ESP32, cum verifici pinii, ce date dă MIU și ce faci dacă ceva nu merge.',
 
   mount(root) {
     root.innerHTML = `<div class="grid">
-      <article class="card s12"><div class="card-t">Schema de conectare</div><div style="margin-top:10px;color:var(--ink-1)">${WIRING}</div>
-        <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>L9637D</th><th>Se leagă la</th><th>Observații</th></tr></thead><tbody>
-          <tr><td class="mono">1 RX</td><td>ESP32 GPIO16</td><td>ieșire spre ESP32; cu VCC = 3,3 V iese la 3,3 V, deci nu trebuie adaptor de nivel</td></tr>
-          <tr><td class="mono">2 LO</td><td>—</td><td>neconectat (linia L nu e folosită)</td></tr>
-          <tr><td class="mono">3 VCC</td><td>ESP32 3V3</td><td>plus un condensator de 100 nF la masă, lângă cip</td></tr>
-          <tr><td class="mono">4 TX</td><td>ESP32 GPIO17</td><td>intrare de la ESP32</td></tr>
-          <tr><td class="mono">5 GND</td><td>masă comună</td><td>ESP32, buck și masa scuterului (pinul de masă al mufei sau minusul bateriei)</td></tr>
-          <tr><td class="mono">6 K</td><td>pinul K al mufei de diagnoză</td><td>plus rezistor 510 Ω între K și VS; ia-l de 0,5 W (rezistă și dacă linia K ajunge din greșeală la masă)</td></tr>
-          <tr><td class="mono">7 VS</td><td>+12 V prin 1N4007</td><td>plus 100 nF la masă; siguranță de 1 A pe +12 V</td></tr>
-          <tr><td class="mono">8 LI</td><td>—</td><td>neconectat</td></tr>
+      <article class="card s12"><div class="card-t">Schema completă de conectare</div>
+        <div style="margin-top:10px;color:var(--ink-1);overflow-x:auto;-webkit-overflow-scrolling:touch"><div style="min-width:940px">${WIRING}</div></div>
+        <p class="card-sub" style="margin-top:6px">Pe telefon glisezi schema stânga–dreapta. * La unele cabluri Fiat, +12 V vine pe pinul 15 al mufei OBD2 în loc de 16: atunci folosești firul 15.</p>
+        <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Fir</th><th>De la</th><th>La</th></tr></thead><tbody>
+          <tr><td>+12 V</td><td class="mono">OBD 16*</td><td>F1 1 A → D1 1N4007<span class="card-sub" style="display:block;margin-top:2px">siguranța cât mai aproape de mufă; banda diodei spre interfață</span></td></tr>
+          <tr><td>+12 V protejat</td><td>D1 (banda)</td><td>L9637D <span class="mono">7</span> (VS), R1, C2, buck IN+<span class="card-sub" style="display:block;margin-top:2px">C2 lângă pinul 7</span></td></tr>
+          <tr><td>linia K</td><td class="mono">OBD 7</td><td>L9637D <span class="mono">6</span> (K), R1<span class="card-sub" style="display:block;margin-top:2px">R1 510 Ω 0,5 W între K și +12 V protejat (sau 2 × 1 kΩ în paralel)</span></td></tr>
+          <tr><td>5 V</td><td>buck OUT+</td><td>J1 → ESP32 5V / VIN<span class="card-sub" style="display:block;margin-top:2px">buck-ul reglat la 5,0 V înainte; J1 scos când ESP32 e legat la USB</span></td></tr>
+          <tr><td>3,3 V</td><td>ESP32 3V3</td><td>L9637D <span class="mono">3</span> (VCC), C1, R2<span class="card-sub" style="display:block;margin-top:2px">C1 lângă pinul 3</span></td></tr>
+          <tr><td>RX</td><td>L9637D <span class="mono">1</span> (RX)</td><td>ESP32 GPIO16<span class="card-sub" style="display:block;margin-top:2px">iese la 3,3 V, fără adaptor de nivel</span></td></tr>
+          <tr><td>TX</td><td>ESP32 GPIO17</td><td>L9637D <span class="mono">4</span> (TX)<span class="card-sub" style="display:block;margin-top:2px">nu inversa RX cu TX</span></td></tr>
+          <tr><td>masă</td><td class="mono">OBD 4 + 5</td><td>ESP32 GND, L9637D <span class="mono">5</span>, buck IN− / OUT−, C1, C2, C3, NTC<span class="card-sub" style="display:block;margin-top:2px">o singură masă, comună</span></td></tr>
+          <tr><td>ulei (opțional)</td><td>ESP32 GPIO34</td><td>R2 2,2 kΩ la 3V3, NTC la masă, C3 la masă<span class="card-sub" style="display:block;margin-top:2px">niciodată peste 3,3 V pe GPIO34</span></td></tr>
+          <tr><td>—</td><td>L9637D <span class="mono">2</span> (LO), <span class="mono">8</span> (LI)</td><td>neconectați<span class="card-sub" style="display:block;margin-top:2px">linia L nu e folosită</span></td></tr>
         </tbody></table></div>
-        <p class="card-sub" style="margin-top:10px">ESP32 se alimentează din convertorul 12 → 5 V (intrare de cel puțin 28 V, de ex. un modul LM2596), pe pinul 5V/VIN. La fiecare conectare, firmware-ul verifică singur lanțul TX → K → RX și îți spune în <a href="#/jurnal">Jurnal</a> ce fir lipsește.</p>
+        <div class="prose" style="margin-top:6px">
+          <h3>Piese</h3>
+          <p>ESP32 DevKit (WROOM-32) · L9637D (SO-8) pe adaptor DIP-8 · R1 510 Ω 0,5 W (sau 2 × 1 kΩ) · C1, C2 100 nF · D1 1N4007 · F1 siguranță 1 A cu suport · buck 12 → 5 V cu intrare de cel puțin 28 V (de ex. LM2596) · J1 baretă cu 2 pini și jumper · cablu adaptor Fiat 3 pini → OBD2 · mufă OBD2 tată cu fire libere. Opțional, pentru ulei: NTC 10 kΩ B3950, R2 2,2 kΩ, C3 100 nF.</p>
+          <h3>Cablajul spre scuter</h3>
+          <p>Mufa scuterului → cablul adaptor Fiat / Alfa / Lancia 3 pini → mufa lui OBD2 mamă → mufa interfeței, OBD2 tată cu fire libere. Culorile firelor de la mufa tată nu sunt standard: găsește cu ohmmetrul firele pinilor 4, 5, 7 și 16 (numerele sunt pe fața mufei) și izolează-le pe celelalte.</p>
+          <h3>Înainte de prima pornire (2 minute)</h3>
+          <ol style="padding-left:18px">
+            <li>ESP32 și L9637D scoase din soclu, cablul scos din scuter. Ohmmetrul: între pinii 6 și 7 ai soclului L9637D ≈ 510 Ω (500 Ω cu 2 × 1 kΩ); între pinul 5 al soclului și firele 4 / 5 ale mufei OBD ≈ 0 Ω.</li>
+            <li>Cablul în scuter, contactul pus. Voltmetrul, față de masă: ieșirea buck-ului = 5,0 V; pinul 7 al soclului = tensiunea bateriei minus ≈ 0,7 V (dioda). Dacă ai 0 V: siguranța, sensul diodei sau firul 15 / 16.</li>
+            <li>Contactul oprit, pui L9637D și ESP32, apoi te conectezi din aplicație. Autotestul din <a href="#/jurnal">Jurnal</a> verifică singur lanțul TX → K → RX și îți spune ce fir lipsește.</li>
+          </ol>
+          <p><b>J1:</b> scoate jumperul când legi ESP32 la USB. Espressif cere o singură sursă de alimentare odată (USB sau pinul 5V). Pe scuter folosești Bluetooth și J1 rămâne pus.</p>
+        </div>
       </article>
       <article class="card s6"><div class="card-t">Mufa de diagnoză a scuterului</div>
         <div class="prose">
@@ -104,6 +224,7 @@ export default {
             <li>Pinul rămas e <b>linia K</b>. Cu contactul pus poate arăta o tensiune sau aproape 0 V; ambele pot fi normale.</li>
             <li>După montaj, cu interfața legată și contactul pus, linia K stă la ≈ 11–12 V în repaus: o ține sus rezistorul de 510 Ω.</li>
           </ol>
+          <p><b>Cablul:</b> adaptorul Fiat / Alfa / Lancia 3 pini → OBD2 intră în această mufă (testerul FiCOM cere același adaptor pentru Vespa și Piaggio). Cu el în scuter, faci pașii de mai sus direct pe mufa lui OBD2: masa pe 4 / 5, +12 V pe 16 (la unele cabluri pe 15), linia K pe 7.</p>
           <p>Schema exactă e în manualul de service al modelului tău, la instalația electrică („presa diagnosi” / „diagnostic connector”).</p>
           <p><b>MIU G4</b> (de ex. Beverly 400 HPE) comunică pe CAN, nu pe linia K, deci interfața asta nu îl acoperă.</p>
         </div>
@@ -187,7 +308,7 @@ export default {
             <li>Interfața nu trimite nimic pe linia K până nu te conectezi din aplicație.</li>
           </ul>
         </div>
-        <div class="note" style="margin-top:10px">${icon('help', 16)}<div>Codul sursă (firmware și aplicație), testele și documentația sunt în depozitul GitHub al proiectului, în <span class="mono">PIAGGIO-MIU.md</span>.</div></div>
+        <div class="note" style="margin-top:10px">${icon('help', 16)}<div>Codul sursă (firmware și aplicație), testele și documentația sunt în <a href="https://github.com/victorrgfxx-afk/piaggio-miu" target="_blank" rel="noopener">depozitul GitHub al proiectului</a> (README.md).</div></div>
       </article>
     </div>`;
     return {};

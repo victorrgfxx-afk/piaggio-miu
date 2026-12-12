@@ -59,7 +59,10 @@ Codurile sunt afișate ca P/C/B/U (SAE J2012). Erorile se citesc automat la cone
 | diodă 1N4007 | protecție la inversarea polarității pe +12 V |
 | 2 condensatoare 100 nF | decuplare VS și VCC |
 | convertor buck 12 → 5 V (≥ 500 mA, intrare de cel puțin 28 V, de ex. LM2596) | alimentarea ESP32 |
-| siguranță 1 A | pe +12 V |
+| siguranță 1 A cu suport | pe +12 V, lângă mufa OBD2 |
+| baretă cu 2 pini și jumper (J1) | întrerupe 5 V spre ESP32 când placa e legată la USB |
+| cablu adaptor Fiat / Alfa / Lancia 3 pini → OBD2 (mamă) | legătura cu mufa de diagnoză a scuterului |
+| mufă OBD2 tată cu fire libere | mufa interfeței (pinii 16, 7, 4 și 5) |
 | opțional: sondă NTC 10 kΩ B3950, rezistor 2,2 kΩ, condensator 100 nF | temperatura uleiului (GPIO34) |
 
 ## Conexiuni
@@ -75,14 +78,20 @@ Codurile sunt afișate ca P/C/B/U (SAE J2012). Erorile se citesc automat la cone
 | 7 VS | +12 V prin 1N4007 | plus 100 nF la masă; siguranță de 1 A pe +12 V |
 | 8 LI | — | neconectat |
 
-- **ESP32** se alimentează din convertorul 12 → 5 V, pe pinul 5V/VIN.
+- **+12 V:** pinul 16 al mufei OBD2 → siguranța de 1 A → 1N4007 (banda spre interfață) → „+12 V protejat”:
+  L9637D pin 7, rezistorul de 510 Ω, condensatorul de pe VS și intrarea convertorului. La unele cabluri Fiat,
+  +12 V vine pe pinul 15 în loc de 16: atunci folosești firul 15.
+- **Linia K:** pinul 7 al mufei OBD2 → L9637D pin 6. **Masa:** pinii 4 și 5 → masa comună.
+- **ESP32** se alimentează din convertorul 12 → 5 V (reglat la 5,0 V înainte), prin jumperul J1, pe pinul 5V/VIN.
+  Scoate J1 când legi ESP32 la USB: Espressif cere o singură sursă de alimentare odată (USB sau pinul 5V).
 - **Alți pini?** Dacă placa ta are GPIO16/17 ocupați (de ex. un modul WROVER), îi schimbi în
   `firmware/PiaggioMIU/config.h`.
 - **Rezistorul de 0,5 W:** dacă linia K ajunge din greșeală la masă, prin el trec ~27 mA la 14 V,
   adică ~0,4 W. Un rezistor de 0,25 W s-ar supraîncălzi.
 - La fiecare conectare, firmware-ul verifică singur lanțul TX → K → RX și îți spune în Jurnal ce fir lipsește.
 
-Schema desenată e și în aplicație, la pagina **Ajutor**.
+Schema completă, de la mufa scuterului la ESP32, cu tabelul tuturor firelor și verificarea dinaintea primei
+porniri, e în aplicație, la [Ajutor](https://victorrgfxx-afk.github.io/piaggio-miu/#/ajutor).
 
 ### Mufa de diagnoză
 
@@ -95,6 +104,10 @@ aceeași în toate sursele, așa că o verifici o dată cu multimetrul:
    cu cheia scoasă, e +12 V permanent.
 3. Pinul rămas e **linia K**. Cu contactul pus poate arăta o tensiune sau aproape 0 V; ambele pot fi normale.
 4. După montaj, cu interfața legată și contactul pus, linia K stă la ≈ 11–12 V în repaus.
+
+**Cablul:** un adaptor Fiat / Alfa / Lancia 3 pini → OBD2 (mamă) intră în această mufă (testerul FiCOM cere
+același adaptor pentru Vespa și Piaggio). Interfața are o mufă OBD2 tată cu fire libere: 16 = +12 V, 7 = K,
+4 + 5 = masă. Culorile firelor nu sunt standard: le găsești cu ohmmetrul după numerele de pe fața mufei.
 
 Schema exactă e în manualul de service al modelului tău, la instalația electrică
 („presa diagnosi” / „diagnostic connector”).
@@ -294,5 +307,7 @@ Comenzi: `HELLO`, `CONNECT [K|S|A]`, `DISCONNECT`, `POLL L=01,02 l=03 A=1`, `STO
 - SAE J2012 (codurile de eroare) și SAE J1979 (OBD).
 - ST L9637, fișa tehnică (DocID 1765): pinii, VCC alimentat de la 3 V, pull-up-urile interne, protecția liniei K.
 - Espressif, ESP-IDF: domeniul ADC-ului ESP32 la atenuarea de 11 dB (150–2450 mV).
+- Espressif, ghidul ESP32-DevKitC: placa se alimentează dintr-o singură sursă odată (USB, pinul 5V sau pinul 3V3).
+- Cablul Fiat 3 pini → OBD2 pentru Vespa / Piaggio: FiCOM (obdtester.com), listele ECU-urilor Vespa și Piaggio.
 - Mufa cu 3 pini și locul ei: cablurile Marelli cu 3 pini pentru Piaggio / Vespa (de ex. Dimsport F32GN042B),
   fișa Carpedia pentru Beverly 300ie; MIU G3 pe linia K: Diagcode; MIU G4 pe CAN: aplicația Vespa Diag.
