@@ -1,0 +1,6 @@
+# fisiere generate
+tests/host/test_host
+build/
+fw/
+_site/
+node_modules/

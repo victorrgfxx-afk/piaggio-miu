@@ -1,0 +1,11 @@
+{
+  "name": "PiaggioMIU",
+  "version": "1.0.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [{ "path": "PiaggioMIU.merged.bin", "offset": 0 }]
+    }
+  ]
+}

@@ -1,0 +1,168 @@
+# Piaggio MIU: teste, nucleul demo (WebAssembly), compilarea firmware-ului ESP32 si publicarea aplicatiei
+# pe GitHub Pages. Publicarea se face doar de pe main si doar daca Pages e activat cu sursa "GitHub Actions";
+# altfel jobul "GitHub Pages activat?" spune exact ce e de facut, iar restul ramane verde.
+name: CI
+
+on:
+  push:
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Teste (protocol, aplicatie, demo)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unelte (clang + lld pentru WebAssembly)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld
+          clang++ --version | head -1
+      - name: Teste firmware pe PC (K-line/KWP2000, Diag, simulator MIU)
+        run: make -C tests/host run
+      - name: Nucleul demo (firmware -> WebAssembly)
+        run: bash tools/wasm/build.sh
+      - name: Teste aplicatie (profiluri, invatare, service worker, demo cap-coada)
+        run: node --test "tests/js/*.test.mjs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-wasm
+          path: docs/wasm/piaggio_miu.wasm
+          if-no-files-found: error
+
+  firmware:
+    name: Firmware ESP32 (arduino-cli)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Platforma ESP32 si NimBLE-Arduino
+        run: |
+          URL=https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls "$URL"
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.2.0 || arduino-cli core install esp32:esp32
+          arduino-cli lib update-index
+          arduino-cli lib install "NimBLE-Arduino@2.6.0" || arduino-cli lib install "NimBLE-Arduino"
+          arduino-cli core list
+          arduino-cli lib list
+      - name: Compilare (ESP32 Dev Module)
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default \
+            --output-dir build firmware/PiaggioMIU
+          ls -la build
+      - name: Imagine unica pentru instalarea din browser (offset 0)
+        run: |
+          pip install --quiet esptool==4.8.1
+          BOOT_APP0=$(ls ~/.arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin | head -1)
+          python -m esptool --chip esp32 merge_bin -o build/PiaggioMIU.merged.bin \
+            --flash_mode keep --flash_freq keep --flash_size keep \
+            0x1000 build/PiaggioMIU.ino.bootloader.bin \
+            0x8000 build/PiaggioMIU.ino.partitions.bin \
+            0xe000 "$BOOT_APP0" \
+            0x10000 build/PiaggioMIU.ino.bin
+          ls -la build/PiaggioMIU.merged.bin
+          sha256sum build/PiaggioMIU.merged.bin build/PiaggioMIU.ino.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-esp32
+          path: |
+            build/PiaggioMIU.merged.bin
+            build/PiaggioMIU.ino.bin
+            build/PiaggioMIU.ino.bootloader.bin
+            build/PiaggioMIU.ino.partitions.bin
+          if-no-files-found: error
+
+  pages-check:
+    name: GitHub Pages activat?
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: read
+    outputs:
+      ok: ${{ steps.chk.outputs.ok }}
+    steps:
+      - id: chk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e
+          bt=$(gh api "repos/$REPO/pages" --jq .build_type 2>err.txt)
+          rc=$?
+          set -e
+          err=$(tr '\n' ' ' <err.txt | cut -c1-200)
+          PASI="Settings → Pages → Build and deployment → Source: GitHub Actions, apoi Actions → CI → Run workflow."
+          if [ $rc -eq 0 ] && [ "$bt" = "workflow" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          elif [ $rc -eq 0 ]; then
+            echo "::warning title=GitHub Pages are alta sursa ($bt)::$PASI"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          elif echo "$err" | grep -q "HTTP 404"; then
+            echo "::warning title=GitHub Pages nu e activat::$PASI Pe un cont GitHub gratuit, Pages cere un repo public."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            # verificarea insasi a esuat (nu stim starea): incercam publicarea, ea spune exact ce lipseste
+            echo "::notice title=Nu pot verifica GitHub Pages::$err"
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  pages:
+    name: Publicare aplicatie (GitHub Pages)
+    needs: [test, firmware, pages-check]
+    if: needs.pages-check.outputs.ok == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: demo-wasm
+          path: docs/wasm
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-esp32
+          path: fw
+      - name: Asamblare site
+        run: |
+          mkdir -p _site
+          cp -r docs/. _site/
+          cp fw/PiaggioMIU.merged.bin _site/firmware/
+          VER=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' firmware/PiaggioMIU/config.h)
+          sed -i "s/__BUILD__/${GITHUB_SHA::8}/" _site/sw.js
+          if grep -q __BUILD__ _site/sw.js; then echo "__BUILD__ neinlocuit"; exit 1; fi
+          python3 - "$VER" <<'EOF'
+          import json, sys, datetime
+          p = '_site/firmware/manifest.json'
+          m = json.load(open(p))
+          m['version'] = sys.argv[1]
+          m['built'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d')
+          json.dump(m, open(p, 'w'), indent=2)
+          EOF
+          cat _site/firmware/manifest.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
