@@ -207,6 +207,18 @@ test('demo: scanarea oprita de utilizator -> STOP si inapoi la motor', async () 
   assert.equal(h.model.modscan.abort, true);
   assert.ok(h.model.modscan.done < 238);
   assert.ok(h.until(() => polling(h), 10000), 'citirea live nu a revenit');
+  // oprirea revenirii la motor nu o reporneste
+  assert.equal(moto.read('28'), true);
+  assert.ok(h.until(() => !moto.busy(), 60000));
+  assert.equal(moto.away, true);
+  assert.equal(moto.back(), true);
+  moto.abort();
+  assert.equal(moto.busy(), false);
+  assert.equal(moto.lastBack.err, 'oprit');
+  assert.equal(moto.away, true, 'butonul de revenire trebuie sa ramana');
+  // conectarea deja ceruta se termina singura: legatura e din nou cu motorul
+  assert.ok(h.until(() => polling(h), 130000), 'motorul nu a revenit');
+  assert.equal(moto.away, false);
 });
 
 test('demo: testul electric — repaus, demaror, ralanti, ~5000 rot/min (simulatorul comandat de asistent)', async () => {

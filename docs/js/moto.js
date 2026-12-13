@@ -95,10 +95,11 @@ export class Moto extends Emitter {
 
   abort() {
     if (!this.task) return;
+    const kind = this.task.kind;
     const scanning = this.model.st.s === 'modscan';
     this._finish(false, 'oprit');
     if (scanning) this.session.send('STOP').catch(() => {});
-    this.back();
+    if (kind !== 'back') this.back(); // oprirea revenirii la motor nu o reporneste
   }
 
   // Modulele gasite, altele decat calculatorul de motor.
@@ -215,6 +216,8 @@ export class Moto extends Emitter {
   }
 
   _onMsg(m) {
+    // revenirea la motor s-a terminat si fara asistent (ex. dupa ce ai oprit-o): legatura e din nou cu motorul
+    if (!this.task && this.away && m.t === 'st' && !m.m && m.s === 'polling') this.away = false;
     const st = this._w;
     if (!st || !this.task) return;
     if (st.progress && st.progress(m)) this._arm(st);
@@ -249,7 +252,7 @@ export class Moto extends Emitter {
     this._w = null;
     if (this._t) this.cancel(this._t);
     this._t = null;
-    if (T.kind === 'back') this.away = false;
+    if (T.kind === 'back' && err !== 'oprit') this.away = false; // oprita de tine: butonul de revenire ramane
     const res = { kind: T.kind, label: T.label, ok, err, errors: T.errors, at: this.model.now(), dur: this.model.now() - T.started, when: Date.now() };
     if (T.kind === 'back') this.lastBack = res;
     else this.last = res;
