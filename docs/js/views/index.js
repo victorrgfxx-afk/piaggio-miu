@@ -9,6 +9,7 @@ import lab from './lab.js';
 import learn from './learn.js';
 import live from './live.js';
 import log from './log.js';
+import moto from './moto.js';
 import settings from './settings.js';
 
-export const VIEWS = [dashboard, live, charts, dtc, learn, info, log, lab, firmware, help, settings];
+export const VIEWS = [dashboard, live, charts, dtc, moto, learn, info, log, lab, firmware, help, settings];

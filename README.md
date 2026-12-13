@@ -1,8 +1,9 @@
 # Piaggio MIU — diagnoză pentru calculatorul Magneti Marelli MIU (scutere Piaggio / Vespa)
 
 Interfață **ESP32 + L9637D** pe linia K și o **aplicație web** (PWA, găzduită pe GitHub Pages)
-pentru date live și pentru citirea și ștergerea erorilor. Aplicația se conectează la interfață prin
-Bluetooth LE sau prin cablu USB.
+pentru date live, pentru citirea și ștergerea erorilor și pentru **diagnoza întregii motociclete**:
+celelalte module de pe linia K (de ex. ABS-ul), bateria, demarorul și încărcarea, cu un raport la final.
+Aplicația se conectează la interfață prin Bluetooth LE sau prin cablu USB.
 
 **Aplicația:** https://victorrgfxx-afk.github.io/piaggio-miu/ (după activarea GitHub Pages, vezi
 [Publicarea](#publicarea-aplicației-pe-github-pages)). Modul demo, fără interfață:
@@ -41,6 +42,23 @@ https://victorrgfxx-afk.github.io/piaggio-miu/?demo
 intermitent, martor aprins, test neterminat), ștergere (`14`), plus erorile OBD dacă ECU-ul răspunde la OBD.
 Codurile sunt afișate ca P/C/B/U (SAE J2012). Erorile se citesc automat la conectare.
 
+**Diagnoza întregii motociclete** (pagina **Motocicletă**):
+- **modulele de pe linia K:** scanarea încearcă pe rând adresele `01…EF` (fast init, ≈ 2 minute; opțional init
+  la 5 baud pe o plajă aleasă) și listează tot ce răspunde. Pentru fiecare modul găsit: identificarea (`1A`),
+  erorile (`18` / `17` / `13`) și ștergerea lor (`14`). Rolul (ABS, imobilizator, bord) e dedus doar din textul
+  de identificare: adresele K-line nu au o alocare publică pe care să ne putem baza;
+- **diagnoza completă** dintr-un buton: erorile MIU → scanarea → identificarea și erorile fiecărui modul →
+  înapoi la citirea live a motorului;
+- **testul instalației electrice** (cu divizorul opțional pe GPIO35): bateria în repaus, scăderea la demaror
+  (captură de 6 s cu medii pe 20 ms), încărcarea la ralanti și la ~5000 rot/min, cu verdicte după pragurile
+  Yuasa și ale manualelor de service Piaggio / Vespa (vezi [Surse](#surse));
+- **raportul**: totul într-un text de copiat sau de descărcat, inclusiv ce nu a fost verificat.
+
+Ce **nu** acoperă: partea mecanică (compresie, supape, variator, ambreiaj, frâne, anvelope, suspensii), modulele
+de pe alt fir sau pe CAN (de ex. MIU G4) și testele de actuatori (nepublicate pentru MIU). Pe linia K e o
+singură sesiune odată: cât lucrezi cu alt modul, valorile live ale motorului se opresc; aplicația revine
+singură la motor.
+
 **Aplicația mai are:**
 - identificarea ECU (`1A 80…9F`: număr de piesă, hardware, software, VIN, dacă există);
 - asistentul de învățare și un explorator de octeți cu editor de câmpuri (scală, decalaj, lungime, bit);
@@ -64,6 +82,7 @@ Codurile sunt afișate ca P/C/B/U (SAE J2012). Erorile se citesc automat la cone
 | cablu adaptor Fiat / Alfa / Lancia 3 pini → OBD2 (mamă) | legătura cu mufa de diagnoză a scuterului |
 | mufă OBD2 tată cu fire libere | mufa interfeței (pinii 16, 7, 4 și 5) |
 | opțional: sondă NTC 10 kΩ B3950, rezistor 2,2 kΩ, condensator 100 nF | temperatura uleiului (GPIO34) |
+| opțional: rezistoare 100 kΩ și 10 kΩ (1 %), condensator 100 nF | tensiunea bateriei (GPIO35), pentru testul electric |
 
 ## Conexiuni
 
@@ -128,6 +147,18 @@ acoperă astfel cam 35–150 °C. Prin sondă trec cel mult ~1,4 mA, deci încă
 Senzorul se activează în aplicație: **Setări → Senzor extern → NTC**. Pentru altă sondă treci R25 și Beta
 din fișa ei, iar pentru un senzor cu ieșire în tensiune folosești modul liniar (`a × mV + b`).
 **GPIO34 nu suportă mai mult de 3,3 V.**
+
+### Tensiunea bateriei (opțional, pentru testul electric)
+
+Divizor de pe **+12 V-ul de după siguranță, înainte de diodă** (ca să măsori bateria fără căderea de ≈ 0,7 V a
+diodei): **R3 100 kΩ** de la +12 V la **GPIO35**, **R4 10 kΩ** și **C4 100 nF** de la GPIO35 la masă, lângă ESP32.
+Raportul e 11: 12,6 V → ≈ 1,15 V pe pin; domeniul precis al ADC-ului (până la 2450 mV) ajunge până la ≈ 27 V.
+Prin divizor trec ≈ 0,12 mA.
+
+Se activează în aplicație: **Setări → Tensiune baterie → Divizor montat** (interfața ține minte setarea).
+Pentru precizie, măsoară cu multimetrul la bornele bateriei și scrie valoarea la „Calibrare”: fără ea, abaterea
+vine din toleranța rezistențelor și a ADC-ului. **GPIO35 nu suportă mai mult de 3,3 V**: leagă-l la +12 V
+doar prin divizor.
 
 ## Firmware
 
@@ -222,18 +253,21 @@ browserului: Instalează / Adaugă pe ecranul de start.
 ## Ce e verificat și ce verifici tu o dată
 
 **Verificat automat** (în CI, la fiecare push):
-- **Teste host C++:** 299 de verificări pe codul firmware-ului, cu sanitizere (ASan + UBSan). Acoperă:
+- **Teste host C++:** 440 de verificări pe codul firmware-ului, cu sanitizere (ASan + UBSan). Acoperă:
   - fast init și init la 5 baud, toate formatele de antet KWP2000, ecoul L9637D, reîncercările,
     „response pending” (NRC 0x78) și „busy” (NRC 0x21), keep-alive (`3E`), pierderea și refacerea legăturii;
   - erorile KWP2000 (`18` / `17` / `13`) cu starea fiecărui cod, ștergerea (`14`), erorile OBD;
   - citirea ciclică `21 xx` cu identificatori rapizi și lenți, scannerul și identificarea `1A`;
-  - autotestul liniei K.
-- **Teste JavaScript:** 24 de teste. Acoperă decodarea câmpurilor și profilurile, importul și exportul,
+  - autotestul liniei K;
+  - scanarea modulelor (`MODSCAN`, cu un al doilea modul simulat pe linie), sesiunea cu alt modul
+    (`CONNECT @28`: identificare, erori, ștergere), revenirea la motor, captura de tensiune la pornire (`VCAP`).
+- **Teste JavaScript:** 33 de teste. Acoperă decodarea câmpurilor și profilurile, importul și exportul,
   algoritmii de învățare pe date sintetice cu zgomot, erorile și NRC-urile, planificatorul de citire, lista
   offline a service worker-ului, independența față de alte aplicații de pe același domeniu și protecția la
   interfața greșită. Includ teste cap-coadă în care firmware-ul real,
   compilat în WebAssembly, discută cu simulatorul MIU: conectare, identificare, descoperire `21 xx`,
-  toate cele patru experimente ale asistentului, citirea și ștergerea erorilor.
+  toate cele patru experimente ale asistentului, citirea și ștergerea erorilor, diagnoza completă cu un ABS
+  simulat (cod `C1021`), oprirea scanării și cei patru pași ai testului electric, cu raportul.
 - **Compilarea firmware-ului** pentru ESP32: arduino-cli, nucleu esp32 3.2.0, NimBLE-Arduino 2.6.0, fără
   avertismente în codul proiectului.
 - Aplicația a fost verificată și în Chromium: toate paginile, pe desktop și pe telefon, modul demo,
@@ -243,17 +277,19 @@ browserului: Instalează / Adaugă pe ecranul de start.
 - pinii mufei de diagnoză (pașii de mai sus);
 - varianta de protocol și adresa ECU (detectate automat la prima conectare);
 - ce identificatori `21 xx` are MIU-ul tău și ce octet e fiecare valoare (asistentul din Învățare);
-- dacă senzorul de temperatură al motorului urmărește uleiul (la motoarele răcite cu aer).
+- dacă senzorul de temperatură al motorului urmărește uleiul (la motoarele răcite cu aer);
+- ce alte module răspund pe linia K la modelul tău și pragurile de încărcare din manualul lui de service.
 
 Simulatorul din modul demo folosește o hartă **inventată** (profilul „Simulator demo”), ca să poți încerca
-aplicația. Ea nu corespunde unui MIU real și nu se aplică automat pe un ECU adevărat.
+aplicația. Ea nu corespunde unui MIU real și nu se aplică automat pe un ECU adevărat. La fel, ABS-ul simulat
+de la adresa 0x28 există doar în demo: pe motocicleta ta, scanarea arată modulele ei reale.
 
 ## Siguranță
 
-- Experimentul de turație se face pe **cricul central**.
+- Experimentul de turație și testul de încărcare la 5000 rot/min se fac pe **cricul central**.
 - Nu folosi scanarea sau comenzile RAW în mers.
 - Modul RAW expert (`RAW!`) poate modifica ECU-ul. Folosește-l doar dacă știi exact ce trimiți.
-- Siguranța de 1 A pe +12 V-ul interfeței; GPIO34 niciodată peste 3,3 V.
+- Siguranța de 1 A pe +12 V-ul interfeței; GPIO34 și GPIO35 niciodată peste 3,3 V (GPIO35 doar prin divizor).
 - Interfața nu trimite nimic pe linia K până nu te conectezi din aplicație.
 
 ## Pentru dezvoltare
@@ -288,7 +324,7 @@ Structura:
   - Bluetooth (Nordic UART) și UART: `platform_esp32.*`;
   - pinii și numele: `config.h`.
 - `docs/` — aplicația web, fără pas de build:
-  - logica (sesiune, profiluri, învățare, asistent), testată în Node: `docs/js`;
+  - logica (sesiune, profiluri, învățare, asistent, module, test electric, raport), testată în Node: `docs/js`;
   - pagini: `docs/js/views`;
   - nucleul demo: `docs/wasm/piaggio_miu.wasm`.
 - `tools/wasm/build.sh` și `tools/wasm/demo.cpp` — firmware-ul în WebAssembly.
@@ -296,8 +332,10 @@ Structura:
 - `.github/workflows/ci.yml` — testele, compilarea și publicarea.
 
 Protocolul dintre aplicație și interfață e JSON pe linii, prin Bluetooth (Nordic UART) sau USB (115200).
-Comenzi: `HELLO`, `CONNECT [K|S|A]`, `DISCONNECT`, `POLL L=01,02 l=03 A=1`, `STOP`, `DTC`, `CLEAR`, `INFO`,
-`SCAN L|I de la până la`, `CFG cheie=valoare…`, `RAW <hex>` (doar servicii de citire), `RAW! <hex>`.
+Comenzi: `HELLO`, `CONNECT [K|S|A]`, `CONNECT @xx` (alt modul, adresa 01…EF), `DISCONNECT`,
+`POLL L=01,02 l=03 A=1`, `STOP`, `DTC`, `CLEAR`, `INFO`, `SCAN L|I de la până la`, `MODSCAN [F|S] [de la] [până la]`,
+`VCAP [ms]` / `VCAP STOP`, `CFG cheie=valoare…` (ex. `CFG vb=1` pentru intrarea de tensiune),
+`RAW <hex>` (doar servicii de citire), `RAW! <hex>`. Răspunsurile din sesiunea cu alt modul poartă `"m":"xx"`.
 
 ## Surse
 
@@ -307,6 +345,13 @@ Comenzi: `HELLO`, `CONNECT [K|S|A]`, `DISCONNECT`, `POLL L=01,02 l=03 A=1`, `STO
 - SAE J2012 (codurile de eroare) și SAE J1979 (OBD).
 - ST L9637, fișa tehnică (DocID 1765): pinii, VCC alimentat de la 3 V, pull-up-urile interne, protecția liniei K.
 - Espressif, ESP-IDF: domeniul ADC-ului ESP32 la atenuarea de 11 dB (150–2450 mV).
+- Testul electric: Yuasa, [Installation, testing and maintenance](https://www.yuasaeurope.com/info/motorcycle-and-powersport/installation-testing-and-maintenance/)
+  (tensiunea de repaus a bateriilor AGM); RevZilla, [How to test a motorcycle battery](https://www.revzilla.com/common-tread/how-to-test-a-motorcycle-battery)
+  (≥ 9,6 V la demaror); manualele de service Piaggio / Vespa pentru încărcarea la ~5000 rot/min:
+  [Vespa LX 2012](https://www.manualslib.com/manual/1050145/Vespa-Lx-2012.html?page=84),
+  [Piaggio X9 — regulatorul](https://www.manualslib.com/manual/1166357/Piaggio-X9.html?page=121) și
+  [tensiunea de încărcare](https://www.manualslib.com/manual/1166357/Piaggio-X9.html?page=125),
+  [Vespa LX 50 — cu luminile aprinse](https://www.manualslib.com/manual/814249/Vespa-Lx-50.html?page=52).
 - Espressif, ghidul ESP32-DevKitC: placa se alimentează dintr-o singură sursă odată (USB, pinul 5V sau pinul 3V3).
 - Cablul Fiat 3 pini → OBD2 pentru Vespa / Piaggio: FiCOM (obdtester.com), listele ECU-urilor Vespa și Piaggio.
 - Mufa cu 3 pini și locul ei: cablurile Marelli cu 3 pini pentru Piaggio / Vespa (de ex. Dimsport F32GN042B),

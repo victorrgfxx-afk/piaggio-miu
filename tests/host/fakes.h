@@ -45,6 +45,7 @@ struct Persona {
   uint8_t dtcSvc = 0x18;          // serviciul de citire erori acceptat: 0x18 / 0x17 / 0x13
   bool pendingOnClear = false;    // 7F 14 78 inainte de raspunsul la stergere
   bool refuseClearRunning = false;  // 7F 14 22 cat timp motorul merge
+  uint8_t startNrc = 0;           // != 0: refuza StartCommunication (7F 81 nrc), fara sesiune
 };
 
 class FakeKLine : public IByteLink {
@@ -52,6 +53,12 @@ class FakeKLine : public IByteLink {
   FakeKLine(Clock& c, EcuSim& s) : _c(c), _s(s) {}
 
   Persona p;
+  // Al doilea modul pe aceeasi linie K (ex. ABS la 0x28): doar fast init, octeti cheie proprii, cererile
+  // merg la EcuSim::handleAbs. Pe linia K e o singura sesiune odata (cu motorul SAU cu modulul).
+  bool absModule = false;
+  uint8_t absAddr = 0x28;
+  uint8_t absKb1 = 0xE9, absKb2 = 0x8F;
+  int absStarts = 0;
   bool echo = true, stuckLow = false, noLoop = false;
   int corruptNext = 0, busyNext = 0;
   int validFrames = 0, ignoredFrames = 0, startComms = 0, stopComms = 0, slowInits = 0;
@@ -147,6 +154,7 @@ class FakeKLine : public IByteLink {
         if (i + 2 == (int)_tx.size() && low >= 23000 && low <= 27000) {
           _wakeAt = _tx[i + 1].t;
           _sess = 0;
+          _absSess = false;
           _diag = false;
           return;
         }
@@ -165,6 +173,7 @@ class FakeKLine : public IByteLink {
       if (p.slowInit && a == p.slowAddr) {
         slowInits++;
         _sess = 0;
+        _absSess = false;
         _diag = false;
         uint64_t t0 = tf + 2000000ull + 60000ull;  // W1
         uint64_t bt = byteUs(p.baud);
@@ -218,8 +227,10 @@ class FakeKLine : public IByteLink {
     return s;
   }
 
-  bool needNoAddr() const { return (p.kb1 & 0x0C) == 0x04; }  // HB0 fara HB1
-  bool needLenByte() const { return (p.kb1 & 0x03) == 0x02; } // AL1 fara AL0
+  uint8_t curAddr() const { return _absSess ? absAddr : p.addr; }  // cine e in sesiune acum
+  uint8_t curKb1() const { return _absSess ? absKb1 : p.kb1; }
+  bool needNoAddr() const { return (curKb1() & 0x0C) == 0x04; }  // HB0 fara HB1
+  bool needLenByte() const { return (curKb1() & 0x03) == 0x02; } // AL1 fara AL0
 
   void tryFrame(uint64_t end) {
     std::vector<uint8_t>& f = _ecuBuf;
@@ -267,20 +278,31 @@ class FakeKLine : public IByteLink {
       uint64_t wake = _wakeAt;
       _wakeAt = 0;
       bool timing = _frameStart >= wake + 15000 && _frameStart <= wake + 60000;
-      bool target = hasAddr && ((!func && tgt == p.addr && p.fastPhys) || (func && tgt == 0x33 && p.fastFunc));
+      bool absT = hasAddr && !func && absModule && tgt == absAddr;
+      bool target =
+          absT || (hasAddr && ((!func && tgt == p.addr && p.fastPhys) || (func && tgt == 0x33 && p.fastFunc)));
       if (!timing || !target || pl.size() != 1 || pl[0] != 0x81) {
         ignoredFrames++;
         return;
       }
-      startComms++;
+      if (!absT && !func && p.startNrc) {  // modul prezent, dar refuza sesiunea
+        std::vector<uint8_t> nr = {0x7F, 0x81, p.startNrc};
+        send(nr, end + 30000, true);
+        return;
+      }
+      if (absT)
+        absStarts++;
+      else
+        startComms++;
+      _absSess = absT;
       _sess = func ? 2 : 1;
       _sessLast = end;
-      std::vector<uint8_t> r = {0xC1, p.kb1, p.kb2};
+      std::vector<uint8_t> r = {0xC1, absT ? absKb1 : p.kb1, absT ? absKb2 : p.kb2};
       send(r, end + 30000, true);
       return;
     }
     if (_sess == 1) {  // KWP2000 fizic: formatul antetului e cel anuntat prin KB1
-      if (needNoAddr() == hasAddr || needLenByte() != (L == 0) || func || tgt != p.addr) {
+      if (needNoAddr() == hasAddr || needLenByte() != (L == 0) || func || tgt != curAddr()) {
         ignoredFrames++;
         return;
       }
@@ -304,7 +326,7 @@ class FakeKLine : public IByteLink {
       f.push_back(fmt);
       if (!noAddr) {
         f.push_back(0xF1);
-        f.push_back(p.addr);
+        f.push_back(_sess == 1 ? curAddr() : p.addr);
       }
       if (lenByte) f.push_back((uint8_t)pl.size());
     }
@@ -399,6 +421,12 @@ class FakeKLine : public IByteLink {
       send({0x7F, sid, 0x21}, at);
       return;
     }
+    if (_absSess) {  // modulul ABS: raspunsurile vin din simulatorul lui
+      uint8_t r[300];
+      int n = _s.handleAbs(q.data(), (int)q.size(), r, sizeof r);
+      if (n > 0) send(std::vector<uint8_t>(r, r + n), at);
+      return;
+    }
     if (sid == 0x3E && p.noTesterPresent) return;
     if (_sess != 1 && !obdSvc && sid != 0x3E) {  // sesiune OBD: doar serviciile OBD
       if (!p.ignoreUnsupported) send({0x7F, sid, 0x11}, at);
@@ -468,6 +496,7 @@ class FakeKLine : public IByteLink {
   bool _tooFast = false;
   uint64_t _wakeAt = 0;
   bool _slowPending = false;
+  bool _absSess = false;
   uint8_t _slowA = 0;
   int _sess = 0;  // 0 nimic, 1 KWP2000 fizic, 2 ISO 14230 functional (OBD), 3 ISO 9141-2
   bool _diag = false;

@@ -56,6 +56,15 @@ export class Session extends Emitter {
     return this.demo ? 'CONNECT S' : 'CONNECT A';
   }
 
+  // Dupa lucrul cu alte module (pagina Motocicleta): inapoi la calculatorul de motor. Daca motorul era deja
+  // identificat, POLL inchide sesiunea cu modulul si reia citirea direct; altfel conectare + identificare.
+  backToEngine() {
+    if (this.pollWanted && this.identDone && this.phase === 'ready') return this.startPoll();
+    this.identDone = false;
+    if (this.phase === 'ident' || this.phase === 'discover') this.phase = 'idle';
+    return this.send(this.connectCmd());
+  }
+
   hello(demo) {
     this.demo = !!demo;
     this.greeted = false;
@@ -185,6 +194,8 @@ export class Session extends Emitter {
   _onMsg(m) {
     if (m.t === 'hello') return this._onHello(m);
     if (this.wrongDev) return; // alta interfata: nu reactionam la mesajele ei
+    if (m.m && m.t !== 'st') return; // raspunsurile altor module (CONNECT @xx) nu privesc motorul
+    if (m.t === 'cfg') this._syncCfg(m);
     if (m.t === 'st') this._onState(m);
     else if (m.t === 'infod') this._onIdent();
     else if (m.t === 'scand' && this.phase === 'discover') this._afterDiscover(m);
@@ -215,8 +226,33 @@ export class Session extends Emitter {
     if (this.pollWanted) this.startPoll().catch(() => {});
   }
 
+  // Intrarea pentru tensiunea bateriei (GPIO35) e pornita din Setari: interfata o tine minte, dar
+  // aplicatia e cea care stie daca divizorul e montat.
+  _syncCfg(m) {
+    if (this.demo || !this.model.dev || !this.model.dev.vbat || m.vb === undefined) return;
+    const want = this.settings.vbat && this.settings.vbat.on ? 1 : 0;
+    if (m.vb !== want) this.send(`CFG vb=${want}`).catch(() => {});
+  }
+
   _onState(m) {
     const s = m.s;
+    if (m.m) {
+      // sesiune cu alt modul (CONNECT @xx, din pagina Motocicleta): nu e calculatorul de motor
+      if (this.model.dev) this.greeted = true;
+      if (this.phase === 'ident' || this.phase === 'discover') {
+        this.phase = 'idle';
+        this.identDone = false;
+      }
+      if (this._retryT) this.cancel(this._retryT);
+      this._retryT = null;
+      return;
+    }
+    if (s === 'modscan' || s === 'vcap') {
+      if (this.model.dev) this.greeted = true;
+      if (this._retryT) this.cancel(this._retryT); // o reconectare automata ar intrerupe sarcina
+      this._retryT = null;
+      return;
+    }
     if (!this.greeted && this.model.dev) {
       // prima stare dupa HELLO
       this.greeted = true;

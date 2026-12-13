@@ -84,6 +84,6 @@ export function confirmBox(title, text, okLabel = 'Confirm', danger = false) {
 
 export function srcChip(label) {
   if (!label) return '';
-  const cls = { MIU: 'miu', OBD: 'obd', ADC: 'adc', calc: 'calc' }[label] || '';
+  const cls = { MIU: 'miu', OBD: 'obd', ADC: 'adc', ESP32: 'adc', calc: 'calc' }[label] || '';
   return `<span class="src ${cls}">${label === 'calc' ? 'calc.' : label}</span>`;
 }

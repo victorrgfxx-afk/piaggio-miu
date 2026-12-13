@@ -2,26 +2,27 @@ import { kwpStatus, nrcText, obdCode, obdText, searchUrl } from '../dtc.js';
 import { icon } from '../icons.js';
 import { esc, timeStr } from '../util.js';
 
-function errLine(rec) {
+// Folosite si de pagina Motocicleta (erorile altor module: ABS etc.).
+export function errLine(rec, who = 'ECU') {
   if (!rec) return '';
-  if (rec.nrc) return `ECU a refuzat cererea: ${nrcText(rec.nrc)}.`;
+  if (rec.nrc) return `${who} a refuzat cererea: ${nrcText(rec.nrc)}.`;
   if (rec.err) return `Fără răspuns (${rec.err}).`;
   return '';
 }
 
-function codeRow(c, st, extra = '') {
+export function codeRow(c, st, extra = '', { lamp = 'martor motor aprins', q = 'Piaggio MIU' } = {}) {
   const code = obdCode(c);
   const t = obdText(code);
   const s = st === null ? null : kwpStatus(st);
   const lines = [];
-  if (s) lines.push(`${esc(s.text)}${s.mil ? ' · <b>martor motor aprins</b>' : ''}${s.pendingTest ? ' · test neterminat' : ''}`);
+  if (s) lines.push(`${esc(s.text)}${s.mil ? ` · <b>${esc(lamp)}</b>` : ''}${s.pendingTest ? ' · test neterminat' : ''}`);
   if (s && s.symptom.length) lines.push(esc(s.symptom.join('; ')));
   if (extra) lines.push(extra);
   if (!t.exact) lines.push('descriere generală (cod specific producătorului sau nelistat)');
   return `<div class="dtc"><span class="dtc-code ${s ? (s.present ? 'on' : '') : ''}">${code}</span>
     <div><div class="dtc-t">${esc(t.text || code)}</div><div class="dtc-s">${lines.join('<br>')}${s ? ` · stare 0x${s.hex}` : ''}</div>
     ${t.tip ? `<div class="dtc-s" style="margin-top:4px">${icon('help', 12)} ${esc(t.tip)}</div>` : ''}</div>
-    <a class="btn sm" target="_blank" rel="noopener" href="${searchUrl(`${code} Piaggio MIU`)}">${icon('ext', 13)} Caută</a></div>`;
+    <a class="btn sm" target="_blank" rel="noopener" href="${searchUrl(`${code} ${q}`)}">${icon('ext', 13)} Caută</a></div>`;
 }
 
 export default {
@@ -45,7 +46,7 @@ export default {
             <button class="btn danger" data-clear>${icon('trash', 15)} Șterge erorile</button>
           </div>
         </div>
-        <div class="note" style="margin-top:14px">${icon('help', 16)}<div>Șterge erorile cu <b>motorul oprit și contactul pus</b>. După ștergere aplicația le citește din nou: ce rămâne e un defect <b>prezent acum</b> (rezolvă-l întâi). Un cod „memorat” care revine după un drum arată un defect intermitent (mufă, fir, masă).</div></div>
+        <div class="note" style="margin-top:14px">${icon('help', 16)}<div>Șterge erorile cu <b>motorul oprit și contactul pus</b>. După ștergere aplicația le citește din nou: ce rămâne e un defect <b>prezent acum</b> (rezolvă-l întâi). Un cod „memorat” care revine după un drum arată un defect intermitent (mufă, fir, masă). Erorile ABS-ului și ale celorlalte module: pagina <a href="#/moto">Motocicletă</a>.</div></div>
       </article>
       <article class="card s8"><div class="card-h"><span class="card-t">MIU (KWP2000)</span><span class="badge" data-nk>0</span></div><div data-kwp class="empty"><b>Nicio citire</b>Apasă „Citește erorile”.</div></article>
       <article class="card s4"><div class="card-h"><span class="card-t">OBD standard</span><span class="badge" data-no>0</span></div><div data-obd class="empty"><b>Nicio citire</b>Apasă „Citește erorile”.</div></article>

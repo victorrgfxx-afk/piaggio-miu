@@ -25,6 +25,9 @@ struct KProfile {
 extern const KProfile K_PROFILES[];
 extern const int K_PROFILE_COUNT;
 static const uint16_t K_MASK_ALL = 0xFF;
+// Conectare la un modul oarecare (CONNECT @xx): profilul 0 (fast init) si 4 (init la 5 baud), ambele cu
+// adresa inlocuita de setTarget().
+static const uint16_t K_MASK_MODULE = (1u << 0) | (1u << 4);
 
 enum LineTestResult { LT_OK = 0, LT_STUCK_LOW = 1, LT_NO_LOOP = 2 };
 
@@ -42,8 +45,10 @@ class KLine : public IDiagTransport {
   void idle() override;
   bool obdOnly() const override { return _connected && _fr != KF_ISO; }
   bool alive() override;
+  int probeAddr(uint8_t addr, bool slow, ModuleInfo* out) override;
 
   int lineTest();
+  bool checkLine(ILog& log);  // lineTest() + mesaj de depanare; false = cablaj / alimentare L9637D
   int profileIndex() const { return _connected ? _pi : -1; }
   int lastError() const { return _lastErr; }
   void setPreferred(int idx) { _pref = idx; }
@@ -61,7 +66,7 @@ class KLine : public IDiagTransport {
   uint8_t keyByte1() const { return _kb1; }
   uint8_t keyByte2() const { return _kb2; }
   uint8_t ecuAddr() const { return _ecu; }      // adresa sursa din raspunsurile ECU (0 = necunoscuta)
-  uint8_t target() const { return _target; }
+  uint8_t target() const override { return _target; }
   bool headerNoAddr() const { return _noAddr; }  // antet fara adrese (cerut de octetii cheie)
   bool headerLenByte() const { return _lenByte; }
   const char* initName() const;
@@ -70,6 +75,7 @@ class KLine : public IDiagTransport {
   static const uint32_t GAP_9141 = 23;       // sfarsit de cadru ISO 9141 (P1max = 20 ms)
   static const uint32_t ECHO_TIMEOUT = 50;
   static const uint32_t PROBE_TIMEOUT = 500;
+  static const uint32_t SCAN_WAIT = 200;     // raspuns la StartCommunication in scanare (P2max = 50 ms, x4)
   static const uint32_t MULTI_GAP = 150;     // asteptare cadre suplimentare (P2max 50 ms + marja)
   static const uint32_t PENDING_TIMEOUT = 5100;  // dupa 7F xx 78 (P2* max 5 s)
   static const uint32_t W5_IDLE = 300;       // linie libera inainte de init
@@ -83,7 +89,7 @@ class KLine : public IDiagTransport {
   int sendFrame(const uint8_t* d, int n);
   int recvFrame(uint8_t* payload, int max, uint32_t firstTimeoutMs);
   void drain();
-  bool fastInit();
+  bool fastInit(uint32_t waitMs = 300);
   bool slowInit();
   void applyKeyBytes();
   bool probe();
@@ -100,6 +106,8 @@ class KLine : public IDiagTransport {
   uint16_t _mask;
   bool _connected, _active, _echoOn, _noAddr, _lenByte;
   bool _initDone;  // init-ul ultimei variante incercate a reusit (ECU a raspuns), indiferent de cereri
+  bool _answered;  // la ultimul init a raspuns ceva (si un refuz 7F 81 / octeti cheie neasteptati)
+  uint8_t _initNrc;  // NRC-ul unui refuz al StartCommunication (0 = fara)
   KFraming _fr;
   uint8_t _target, _ecu, _tgtOv;
   uint32_t _baud;

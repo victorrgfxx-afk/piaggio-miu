@@ -4,7 +4,7 @@
 import { FLAGS, METRICS, sourceIndex } from './metrics.js';
 import { decodePid, supportedFromHex } from './obd.js';
 import { decodeLid, isBit } from './profiles.js';
-import { adcValue } from './sensors.js';
+import { VBAT_DEFAULTS, adcValue, vbatVolts } from './sensors.js';
 import { Emitter, Ring, asciiOf, clamp, hexToBytes } from './util.js';
 
 const FRESH_FAST = 4000;
@@ -12,6 +12,19 @@ const FRESH_SLOW = 16000;
 const FRESH_O = 4000;
 const FRESH_O_SLOW = 12000;
 export const HIST_N = 900; // raspunsuri pastrate per identificator (explorator / invatare)
+
+// Textul de identificare (ASCII din raspunsurile 1A xx), dintr-o harta optiune -> octeti hex.
+export function identTextOf(map) {
+  const parts = [];
+  for (const o of [...map.keys()].sort()) {
+    const b = hexToBytes(map.get(o)).filter((x) => x >= 0x20 && x < 0x7f);
+    const s = String.fromCharCode(...b).trim();
+    if (s) parts.push(s);
+  }
+  return parts.join(' ');
+}
+
+const hex2 = (a) => String(a || '').toUpperCase().padStart(2, '0');
 
 export class Model extends Emitter {
   constructor({ settings = {}, now } = {}) {
@@ -45,6 +58,12 @@ export class Model extends Emitter {
     this.raws = [];
     this.logs = [];
     this.adc = null;
+    // restul motocicletei: modulele de pe linia K (MODSCAN / CONNECT @xx) si tensiunea bateriei
+    this.mods = new Map(); // "28" -> modul (prezenta la scanare, identificare, erori)
+    this.modscan = { running: false, from: null, to: null, n: 0, done: 0, cur: null, found: 0, abort: false, err: null, init: 'fast', at: 0, end: 0 };
+    this.engineAddr = null; // adresa calculatorului de motor (din sesiunile cu el)
+    this.vbat = null; // {mv, ms, at}: tensiunea pe GPIO35 (mV pe pin; V = mV x raport divizor)
+    this.vcap = null; // ultima captura rapida (pornirea)
     this.sim = null;
     this.lastMs = 0;
     this.lines = 0;
@@ -77,7 +96,7 @@ export class Model extends Emitter {
     if (typeof m.ms === 'number') this.lastMs = m.ms;
     switch (m.t) {
       case 'hello':
-        this.dev = { fw: m.fw, dev: m.dev, proto: m.proto, demo: !!m.demo, sim: !!m.sim, adc: !!m.adc };
+        this.dev = { fw: m.fw, dev: m.dev, proto: m.proto, demo: !!m.demo, sim: !!m.sim, adc: !!m.adc, mods: !!m.mods, vbat: !!m.vbat };
         break;
       case 'cfg':
         this.cfg = m;
@@ -85,7 +104,9 @@ export class Model extends Emitter {
       case 'st': {
         const prev = this.st.s;
         this.st = m;
-        if (m.s === 'connecting') {
+        if (m.ta && !m.m && m.s !== 'error') this.engineAddr = m.ta;
+        this.modscan.running = m.s === 'modscan';
+        if (m.s === 'connecting' && !m.m) {
           this.lidUnsup.clear();
           this.obdUnsup.clear();
           this.ecu.obdsup = null;
@@ -103,9 +124,15 @@ export class Model extends Emitter {
         break;
       }
       case 'info':
-        this._info(m);
+        if (m.m) this._modInfo(m);
+        else this._info(m);
         break;
       case 'infod':
+        if (m.m) {
+          this.mod(m.m).infoAt = at;
+          this.emit('modinfod', hex2(m.m));
+          break;
+        }
         this.ecu.infoAt = at;
         this.emit('infod');
         break;
@@ -131,16 +158,31 @@ export class Model extends Emitter {
         this._update(this.idx.get('adc'), at);
         break;
       case 'dtc':
+        if (m.m) {
+          const e = this.mod(m.m);
+          if (m.src === 'kwp') e.dtc = { ...m, at };
+          else e.dtcObd = { ...m, at };
+          break;
+        }
         if (m.src === 'kwp') this.dtc.kwp = { ...m, at };
         else if (m.mode === 7) this.dtc.obd7 = { ...m, at };
         else this.dtc.obd3 = { ...m, at };
         this.dtc.at = at;
         break;
       case 'dtcd':
+        if (m.m) {
+          this.mod(m.m).dtcDone = at;
+          this.emit('moddtcd', hex2(m.m));
+          break;
+        }
         this.dtc.done = at;
         this.emit('dtcd');
         break;
       case 'clr':
+        if (m.m) {
+          this.mod(m.m).clr = { ...m, at };
+          break;
+        }
         if (m.src === 'kwp') this.dtc.clrKwp = { ...m, at };
         else this.dtc.clrObd = { ...m, at };
         break;
@@ -168,6 +210,34 @@ export class Model extends Emitter {
         break;
       case 'sim':
         this.sim = m;
+        break;
+      case 'mods':
+        this._modsStart(m, at);
+        break;
+      case 'mod': {
+        const e = this.mod(m.a);
+        Object.assign(e, { present: true, src: m.src || null, kb: m.kb || '', kwp: !!m.kwp, init: m.init || 'fast', nrc: m.nrc || null, seenAt: at });
+        this.emit('mod', e);
+        break;
+      }
+      case 'modp':
+        this.modscan.done++;
+        this.modscan.cur = m.a;
+        this.modscan.found = m.found;
+        break;
+      case 'modd':
+        Object.assign(this.modscan, { running: false, abort: !!m.abort, err: m.err || null, end: at, found: m.n });
+        // ce nu a raspuns la aceasta scanare si nu are nici date citite dispare din lista
+        for (const [a, e] of this.mods) if (!e.present && !e.infoAt && !e.dtcDone) this.mods.delete(a);
+        this.emit('modd', m);
+        break;
+      case 'vbat':
+        this.vbat = { mv: m.mv, ms: m.ms, at };
+        this._update(this.idx.get('vbat'), at);
+        break;
+      case 'vcap':
+        this.vcap = m.s === 'start' ? { running: true, ms: m.ms, at } : { ...m, running: false, at };
+        this.emit('vcap', m);
         break;
       case 'log':
       case 'err':
@@ -197,13 +267,53 @@ export class Model extends Emitter {
 
   // Textul de identificare (ASCII din raspunsurile 1A xx), folosit la alegerea profilului.
   identText() {
-    const parts = [];
-    for (const o of [...this.ecu.ident.keys()].sort()) {
-      const b = hexToBytes(this.ecu.ident.get(o)).filter((x) => x >= 0x20 && x < 0x7f);
-      const s = String.fromCharCode(...b).trim();
-      if (s) parts.push(s);
+    return identTextOf(this.ecu.ident);
+  }
+
+  // ------------------------------------------------------------------ alte module (linia K)
+  mod(a) {
+    const k = hex2(a);
+    let e = this.mods.get(k);
+    if (!e) {
+      e = { a: k, present: false, src: null, kb: '', kwp: null, init: null, nrc: null, seenAt: 0, ident: new Map(), text: '', kbInfo: null, infoAt: 0, dtc: null, dtcObd: null, dtcDone: 0, clr: null };
+      this.mods.set(k, e);
     }
-    return parts.join(' ');
+    return e;
+  }
+
+  _modInfo(m) {
+    const e = this.mod(m.m);
+    if (m.k === '1a') {
+      e.ident.set(m.o, m.d || '');
+      e.text = identTextOf(e.ident);
+    } else if (m.k === 'kb') e.kbInfo = m;
+  }
+
+  _modsStart(m, at) {
+    this.modscan = { running: true, from: m.from, to: m.to, n: m.n, done: 0, cur: null, found: 0, abort: false, err: null, init: m.init || 'fast', at, end: 0, demo: !!m.demo };
+    const lo = parseInt(m.from, 16);
+    const hi = parseInt(m.to, 16);
+    for (const [a, e] of this.mods) {
+      const x = parseInt(a, 16);
+      if (x >= lo && x <= hi) e.present = false; // se redescopera
+    }
+    this.emit('mods', m);
+  }
+
+  // Modulul cu care interfata are sesiune acum (CONNECT @xx), altfel null.
+  modSession() {
+    return this.st.m && ['connecting', 'connected', 'info'].includes(this.st.s) ? hex2(this.st.m) : null;
+  }
+
+  // Adresa calculatorului de motor: din sesiunile cu el; altfel prima adresa MIU obisnuita gasita la scanare.
+  engineAddrGuess() {
+    if (this.engineAddr) return hex2(this.engineAddr);
+    for (const a of ['10', '11', '12']) if (this.mods.has(a) && this.mods.get(a).present) return a;
+    return null;
+  }
+
+  vbatCal() {
+    return this.st.demo ? VBAT_DEFAULTS : { ...VBAT_DEFAULTS, ...(this.settings.vbat || {}) };
   }
 
   identAscii(o) {
@@ -298,6 +408,10 @@ export class Model extends Emitter {
       // motor in 4 timpi: o injectie la doua rotatii -> perioada = 120000 / rpm ms
       return clamp((inj.v * rpm.v) / 1200, 0, 100);
     }
+    if (s.vbat) {
+      if (!this.vbat || at - this.vbat.at > 5000) return null;
+      return vbatVolts(this.vbat.mv, this.vbatCal());
+    }
     if (s.adc || s.adcRaw) {
       if (!this.adc || at - this.adc.at > 5000) return null;
       if (s.adcRaw) return this.adc.mv;
@@ -390,7 +504,8 @@ export class Model extends Emitter {
     return n;
   }
 
+  // Legat la calculatorul de motor (nu la alt modul, nu in scanarea modulelor).
   connected() {
-    return ['connected', 'polling', 'scanning', 'info'].includes(this.st.s);
+    return ['connected', 'polling', 'scanning', 'info'].includes(this.st.s) && !this.st.m;
   }
 }

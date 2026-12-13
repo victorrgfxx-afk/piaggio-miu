@@ -1,9 +1,11 @@
 // Controlerul aplicatiei Piaggio MIU: navigare, conectare (BLE / USB / demo), starea globala.
 // Logica de diagnoza (identificare, profil, descoperire, citire, erori) e in session.js (testata in Node).
+import { ElecTest } from './electrical.js';
 import { icon } from './icons.js';
 import { BleLink, DemoLink, SerialLink } from './link.js';
 import { METRICS } from './metrics.js';
 import { Model } from './model.js';
+import { Moto } from './moto.js';
 import { Recorder } from './recorder.js';
 import { Session } from './session.js';
 import { ProfileStore, loadSettings, saveSettings } from './store.js';
@@ -48,7 +50,18 @@ const ctx = {
   isDark: () => document.documentElement.dataset.theme === 'dark',
 };
 ctx.wizard = new Wizard({ model, session, demo: isDemo });
+ctx.moto = new Moto({ model, session }); // restul motocicletei: modulele de pe linia K
+ctx.elec = new ElecTest({ model, session, demo: isDemo }); // bateria si incarcarea (GPIO35)
+ctx.moto.on('task', () => (acquireWake(), (dirty = true)));
+ctx.moto.on('done', () => (dirty = true));
 window.pmiu = ctx; // pentru depanare din consola
+
+// Sarcinile paginii Motocicleta nu supravietuiesc unei legaturi noi / inchise.
+function resetTasks() {
+  ctx.wizard.cancel();
+  ctx.moto.reset();
+  ctx.elec.reset();
+}
 
 // jurnal de trafic pentru terminalul din Laborator
 ctx.term = [];
@@ -89,7 +102,7 @@ async function connect(kind) {
   if (ctx.link) await disconnect(true);
   const L = kind === 'ble' ? new BleLink() : kind === 'serial' ? new SerialLink() : new DemoLink();
   ctx.link = L;
-  ctx.wizard.cancel();
+  resetTasks();
   model.reset();
   session.reset();
   L.on('line', (line) => {
@@ -133,7 +146,7 @@ function onLinkState(L, s, info) {
   } else if (s === 'closed') {
     if (info && info.lost) toast('Interfața s-a deconectat.', 'warn');
     ctx.link = null;
-    ctx.wizard.cancel();
+    resetTasks();
     model.st = { ...model.st, s: 'idle' };
     session.reset();
     releaseWake();
@@ -146,7 +159,7 @@ async function disconnect(silent = false, foreign = false) {
   const L = ctx.link;
   session.reset();
   session.pollWanted = false;
-  ctx.wizard.cancel();
+  resetTasks();
   if (!L) return;
   try {
     if (L.state === 'open' && !foreign) await L.send('DISCONNECT').catch(() => {});
@@ -167,7 +180,10 @@ model.on('msg', (m) => {
   else if (m.t === 'st') onDeviceState(m);
   else if (m.t === 'err') toast(`${m.c}: ${m.m}`, 'warn');
   else if (m.t === 'log' && (m.l === 'w' || m.l === 'e')) toast(m.m, m.l === 'e' ? 'bad' : 'warn', 6000);
-  else if (m.t === 'clr') toast(m.ok ? `Erori ${m.src === 'kwp' ? 'MIU' : 'OBD'} șterse.` : `Ștergere refuzată${m.nrc ? ` (NRC ${m.nrc}${m.nrc === '22' ? ': oprește motorul, lasă contactul pus' : ''})` : m.err ? ` (${m.err})` : ''}.`, m.ok ? '' : 'bad', 6000);
+  else if (m.t === 'clr') {
+    const who = m.m ? `modulului 0x${m.m}` : m.src === 'kwp' ? 'MIU' : 'OBD';
+    toast(m.ok ? `Erorile ${who} au fost șterse.` : `Ștergerea erorilor ${who} a fost refuzată${m.nrc ? ` (NRC ${m.nrc}${m.nrc === '22' ? ': oprește motorul, lasă contactul pus' : ''})` : m.err ? ` (${m.err})` : ''}.`, m.ok ? '' : 'bad', 6000);
+  }
   dirty = true;
 });
 session.on('notice', (kind, text) => toast(text, kind === 'ok' ? '' : kind, 8000));
@@ -178,8 +194,10 @@ session.on('wrongdev', (dev) => {
 session.on('profile', () => (dirty = true));
 model.on('state', () => (dirty = true));
 
+// ecranul ramane aprins cat citeste live sau cat lucreaza la o sarcina lunga (scanare, captura, module)
+const keepAwake = () => ['polling', 'modscan', 'vcap'].includes(model.st.s) || ctx.moto.busy() || ctx.elec.busy();
 function onDeviceState(m) {
-  if (m.s === 'polling') acquireWake();
+  if (keepAwake()) acquireWake();
   else if (m.s !== 'scanning' && m.s !== 'info') releaseWake();
 }
 
@@ -199,7 +217,7 @@ function releaseWake() {
   wake = null;
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && model.st.s === 'polling') acquireWake();
+  if (!document.hidden && keepAwake()) acquireWake();
 });
 
 // ------------------------------------------------------------------ navigare
@@ -258,6 +276,11 @@ function stateText() {
   const s = model.st.s;
   if (!ctx.link) return ['deconectat', ''];
   if (ctx.link.state !== 'open') return [ctx.link.state === 'reconnecting' ? 'reconectare' : 'deschid…', 'busy'];
+  if (model.st.m) {
+    // sesiune cu alt modul (pagina Motocicleta)
+    const a = `0x${String(model.st.m).toUpperCase()}`;
+    return { connecting: [`caut modulul ${a}…`, 'busy'], connected: [`modulul ${a}`, 'on'], info: [`identific ${a}`, 'busy'], error: [`${a} nu răspunde`, 'err'] }[s] || [`modulul ${a}`, 'busy'];
+  }
   return (
     {
       idle: ['interfață ok', 'on'],
@@ -268,6 +291,8 @@ function stateText() {
       info: ['identificare', 'busy'],
       lost: ['MIU pierdut', 'busy'],
       error: ['MIU nu răspunde', 'err'],
+      modscan: ['scanez modulele', 'busy'],
+      vcap: ['captură tensiune', 'busy'],
     }[s] || [s, '']
   );
 }
@@ -337,6 +362,8 @@ function palette() {
     { t: 'Mod demo', s: 'acțiune', run: () => connect('demo') },
     { t: 'Citește erorile', s: 'acțiune', run: () => (ctx.go('erori'), ctx.send('DTC').catch((e) => toast(e.message, 'bad'))) },
     { t: 'Învață harta MIU (asistent)', s: 'acțiune', run: () => ctx.go('invatare') },
+    { t: 'Diagnoza întregii motociclete (module, ABS, raport)', s: 'acțiune', run: () => ctx.go('moto') },
+    { t: 'Testul bateriei și al încărcării', s: 'acțiune', run: () => ctx.go('moto') },
     { t: 'Pornește citirea live', s: 'acțiune', run: () => session.startPoll().catch((e) => toast(e.message, 'bad')) },
   ];
   const scrim = h('<div class="scrim"></div>');

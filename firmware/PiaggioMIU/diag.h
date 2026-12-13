@@ -2,6 +2,9 @@
 //   - citire ciclica: KWP2000 0x21 (readDataByLocalIdentifier) + OBD mod 01 (daca ECU-ul il are)
 //   - erori: citire (KWP2000 0x18 / 0x17 / 0x13, OBD 03 / 07) si stergere (0x14, OBD 04)
 //   - identificare (0x1A), scanare identificatori, cereri RAW (doar citire, fara RAW!)
+//   - restul motocicletei: scanarea modulelor de pe linia K (MODSCAN), sesiune cu un modul anume
+//     (CONNECT @xx: identificare / erori / stergere pe acel modul), tensiunea bateriei (VBAT) si captura
+//     rapida a tensiunii la pornire (VCAP)
 // Firmware-ul trimite octetii exact cum vin de la ECU; scalarea / unitatile se fac in aplicatie
 // (profil MIU invatat sau importat), pentru ca Piaggio nu publica harta identificatorilor MIU.
 #pragma once
@@ -27,7 +30,8 @@ struct Config {
   uint8_t adc;     // 1 = trimite permanent tensiunea de pe intrarea analogica (senzor extern)
   uint8_t addr;    // 0 = adresele din profile; altfel adresa ECU fortata (ex. 0x10)
   uint16_t baud;   // 0 = 10400 (standard)
-  Config() : kForce(-1), kPref(-1), p4(0), p3(0), echo(1), sess(1), adc(0), addr(0), baud(0) {}
+  uint8_t vbat;    // 1 = divizorul pentru tensiunea bateriei e montat: trimite tensiunea periodic
+  Config() : kForce(-1), kPref(-1), p4(0), p3(0), echo(1), sess(1), adc(0), addr(0), baud(0), vbat(0) {}
 };
 
 class IConfigStore {
@@ -63,6 +67,8 @@ class Diag : public ILog {
   void command(const char* line);
   bool service();  // true = a trimis cel putin o cerere catre ECU
   void log(char level, const char* msg) override;
+  // Intrarea pentru tensiunea bateriei (divizor pe un pin ADC); nullptr = fara.
+  void setVbat(IAdc* a) { _vbat = a; }
   bool connected() const { return _main && _main->connected(); }
   bool polling() const { return _mode == MD_POLL; }
   bool busy() const { return _mode != MD_IDLE; }
@@ -70,9 +76,10 @@ class Diag : public ILog {
   uint32_t cycles() const { return _cycles; }
 
   static const int MAX_ITEMS = 48;
+  static const int VCAP_BUCKETS = 100;  // anvelopa capturii: cate 100 ms, deci cel mult 10 s
 
  private:
-  enum Mode { MD_IDLE, MD_POLL, MD_SCAN, MD_INFO };
+  enum Mode { MD_IDLE, MD_POLL, MD_SCAN, MD_INFO, MD_MODS, MD_VCAP };
   struct Item {
     uint8_t kind;   // 'L' = KWP2000 0x21 (local ID), 'O' = OBD mod 01 (PID)
     uint8_t id;
@@ -94,6 +101,8 @@ class Diag : public ILog {
   void cmdDemo(char* a);
   void cmdCfg(char* a);
   void cmdSim(char* a);
+  void cmdModScan(char* a);
+  void cmdVcap(char* a);
 
   // legatura
   bool doConnect(char which, bool quick);
@@ -121,6 +130,14 @@ class Diag : public ILog {
   void scanStep();
   void infoStep();
   void finishInfo();
+  void modsStep();
+  void finishMods(bool abort, const char* err);
+  IDiagTransport* modsTransport() const { return _demo ? _l.sim : (IDiagTransport*)_l.k; }
+  void vbatStep();
+  void vcapStep();
+  void vcapSample(uint32_t el, int mv);
+  void vcapBlock();
+  void finishVcap(bool abort);
 
   // erori / identificare
   void readKwpDtc();
@@ -137,6 +154,8 @@ class Diag : public ILog {
   void emitUnsup(char kind, uint8_t id, const char* why, int nrc);
   void emitErr(const char* ctx, const char* msg);
   void emitSimple(const char* t);
+  void emitDone(const char* t);  // "infod" / "dtcd", cu adresa modulului daca e o sesiune CONNECT @xx
+  void tagMod(Json& j);          // adauga "m":"xx" la liniile din sesiunea cu un modul
   void emitSim();
 
   IClock& _c;
@@ -145,6 +164,7 @@ class Diag : public ILog {
   Config& _cfg;
   IConfigStore* _store;
   IAdc* _adc;
+  IAdc* _vbat;
 
   IDiagTransport* _main;
   bool _demo;
@@ -159,13 +179,35 @@ class Diag : public ILog {
   uint8_t _obdSup[32];
   bool _obdKnown, _obdOk;
   int8_t _dtcM, _clrM;  // metoda KWP2000 care a mers la citire / stergere erori (-1 = necunoscuta)
+  int8_t _mDtcM, _mClrM;  // idem pentru modulul din sesiunea CONNECT @xx (nu se amesteca cu motorul)
+  int8_t& dtcMem() { return _modAddr ? _mDtcM : _dtcM; }
+  int8_t& clrMem() { return _modAddr ? _mClrM : _clrM; }
   int8_t _sessOk;       // -1 netestat, 0 refuzat, 1 acceptat
 
   uint8_t _scanSvc;     // 0x21 (valori) sau 0x1A (identificare)
   uint16_t _scanCur, _scanTo, _scanFound;
   uint8_t _infoIdx;
 
-  uint32_t _reconT, _statT, _adcT;
+  uint8_t _modAddr;     // 0 = calculatorul de motor; altfel modulul din CONNECT @xx
+  uint16_t _msCur, _msFrom, _msTo, _msFound;
+  bool _msSlow;
+
+  struct Vcap {
+    uint32_t start, dur, nextAt;
+    uint32_t n, sum;
+    int32_t blk;              // blocul de 20 ms in curs
+    uint32_t bSum;
+    uint16_t bN;
+    int mn, mx;               // extremele mediilor pe 20 ms
+    uint32_t tMin, tMax;
+    uint32_t s0Sum, s1Sum;    // primele 250 ms / ultimele 500 ms
+    uint16_t s0N, s1N;
+    uint16_t envMin[VCAP_BUCKETS], envMax[VCAP_BUCKETS];
+    uint8_t envN;
+    Mode prev;
+  } _vc;
+
+  uint32_t _reconT, _statT, _adcT, _vbatT;
   uint32_t _rqT;  // momentul trimiterii ultimei cereri (marcaj de timp pentru esantioane)
   uint32_t _cycles, _cyclesAtStat, _reqs, _errs;
 

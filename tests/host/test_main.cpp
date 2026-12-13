@@ -1,5 +1,7 @@
 // Teste automate pentru logica de protocol Piaggio MIU (ruleaza pe PC: make -C tests/host).
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <string>
@@ -985,6 +987,397 @@ TEST(diag_kline_poll_nothing_supported_keeps_session) {
   CHECK(r.out.last("\"t\":\"raw\"").find("\"r\":\"6101") != npos);
   CHECK(r.link.startComms == 1);
   CHECK(allJson(r.out));
+}
+
+// ---------------------------------------------------------------- restul motocicletei: alte module
+
+static long numField(const std::string& line, const char* key) {
+  std::string k = std::string("\"") + key + "\":";
+  size_t p = line.find(k);
+  if (p == npos) return -999999;
+  return strtol(line.c_str() + p + k.size(), nullptr, 10);
+}
+
+// Tensiunea "bateriei" pe pin (mV) ca functie de timp: repaus, demaror, apoi incarcare.
+struct ScriptAdc : public IAdc {
+  explicit ScriptAdc(Clock& c) : clk(c) {}
+  Clock& clk;
+  uint32_t crankAt = 0, crankMs = 800;
+  int readMv() override {
+    uint32_t t = clk.ms();
+    if (!crankAt || t < crankAt) return 1145;  // 12,6 V / 11
+    uint32_t dt = t - crankAt;
+    if (dt < crankMs) {
+      double ph = dt / 1000.0 * 2 * 3.14159265 * 3;  // ~3 compresii pe secunda
+      return (int)(900 + 30 * sin(ph));            // ~9,9 V cu ondulatie
+    }
+    return 1270;  // ~14 V: alternatorul incarca
+  }
+};
+
+// Ca in demo: tensiunea bateriei din simulator, prin divizorul 1:11.
+struct SimVbatAdc : public IAdc {
+  explicit SimVbatAdc(EcuSim& s) : sim(s) {}
+  EcuSim& sim;
+  int readMv() override { return (int)(sim.state().batt * 1000.0f / 11.0f + 0.5f); }
+};
+
+TEST(kline_probe_addr_modules) {
+  KRig r;
+  r.link.absModule = true;
+  ModuleInfo mi;
+  memset(&mi, 0, sizeof mi);
+  CHECK(r.k.probeAddr(0x28, false, &mi) == 1);
+  CHECK(mi.addr == 0x28 && mi.src == 0x28 && mi.kb1 == 0xE9 && mi.kb2 == 0x8F && mi.kwp && !mi.slow && !mi.nrc);
+  CHECK(r.link.absStarts == 1 && r.link.stopComms == 1);  // sesiunea se inchide imediat (82 -> C2)
+  CHECK(!r.k.connected());
+  memset(&mi, 0, sizeof mi);
+  CHECK(r.k.probeAddr(0x10, false, &mi) == 1);
+  CHECK(mi.src == 0x10 && mi.kb1 == 0xEF && mi.kwp);
+  CHECK(r.link.startComms == 1 && r.link.stopComms == 2);
+  CHECK(r.k.probeAddr(0x41, false, &mi) == 0);  // nimeni la 0x41
+  uint64_t t0 = r.clk.us;
+  CHECK(r.k.probeAddr(0x42, false, &mi) == 0);
+  uint64_t dt = r.clk.us - t0;
+  printf("    sondare fara raspuns: %.0f ms pe adresa\n", dt / 1000.0);
+  CHECK(dt >= 450000 && dt <= 650000);
+  r.link.p.slowInit = true;  // init la 5 baud
+  memset(&mi, 0, sizeof mi);
+  CHECK(r.k.probeAddr(0x10, true, &mi) == 1);
+  CHECK(mi.slow && mi.kb1 == 0xEF && mi.kb2 == 0x8F && mi.kwp);
+  CHECK(r.link.slowInits == 1 && r.link.stopComms == 3);
+  CHECK(r.k.probeAddr(0x28, true, &mi) == 0);  // ABS-ul de test stie doar fast init
+  r.link.p.startNrc = 0x22;  // prezent, dar refuza sesiunea
+  memset(&mi, 0, sizeof mi);
+  CHECK(r.k.probeAddr(0x10, false, &mi) == 1);
+  CHECK(mi.nrc == 0x22 && !mi.kwp);
+  r.link.p.startNrc = 0;
+  CHECK(r.k.connect(r.log));  // dupa scanare, conectarea normala la motor merge
+  CHECK(r.k.target() == 0x10);
+  r.link.noLoop = true;
+  r.k.disconnect();
+  CHECK(!r.k.checkLine(r.log));
+  CHECK(r.k.probeAddr(0x10, false, &mi) == TR_ECHO);  // ecoul lipsa = cablaj, nu "niciun modul"
+}
+
+TEST(diag_kline_modscan_full) {
+  KDiagRig r;
+  r.link.absModule = true;
+  uint32_t t0 = r.clk.ms();
+  r.d->command("MODSCAN");
+  CHECK(r.out.last("\"t\":\"st\"").find("\"s\":\"modscan\"") != npos);
+  std::string m = r.out.last("\"t\":\"mods\"");
+  CHECK(field(m, "from") == "01" && field(m, "to") == "EF" && field(m, "init") == "fast");
+  CHECK(numField(m, "n") == 238);  // 01..EF fara 33
+  for (int i = 0; i < 300 && r.out.count("\"t\":\"modd\"") == 0; i++) runFor(*r.d, r.clk, 1000);
+  uint32_t took = r.clk.ms() - t0;
+  std::string d = r.out.last("\"t\":\"modd\"");
+  CHECK(!d.empty() && numField(d, "n") == 2 && d.find("\"abort\":false") != npos);
+  CHECK(r.out.count("\"t\":\"modp\"") == 238);
+  CHECK(r.out.count("\"t\":\"modp\",\"a\":\"33\"") == 0);
+  std::string a10 = r.out.last("\"t\":\"mod\",\"a\":\"10\"");
+  std::string a28 = r.out.last("\"t\":\"mod\",\"a\":\"28\"");
+  CHECK(field(a10, "kb") == "EF8F" && field(a10, "src") == "10" && a10.find("\"kwp\":true") != npos);
+  CHECK(field(a28, "kb") == "E98F" && field(a28, "src") == "28" && field(a28, "init") == "fast");
+  CHECK(r.out.count("\"t\":\"mod\",") == 2);
+  CHECK(r.link.stopComms == 2);  // fiecare modul gasit a fost inchis imediat
+  CHECK(!r.d->connected());
+  CHECK(r.out.last("\"t\":\"st\"").find("\"s\":\"idle\"") != npos);
+  printf("    scanare completa (01..EF): %.1f s\n", took / 1000.0);
+  CHECK(took >= 120000 && took <= 145000);  // ~0,55 s pe adresa: ~2,2 minute
+  CHECK(r.store.saves == 0);  // scanarea nu schimba configuratia salvata
+  CHECK(allJson(r.out));
+}
+
+TEST(diag_kline_modscan_args_and_errors) {
+  KDiagRig r;
+  r.link.p.slowInit = true;
+  r.d->command("MODSCAN S 10");  // o singura adresa, init la 5 baud
+  CHECK(numField(r.out.last("\"t\":\"mods\""), "n") == 1);
+  runFor(*r.d, r.clk, 8000);
+  std::string a = r.out.last("\"t\":\"mod\",");
+  CHECK(field(a, "a") == "10" && field(a, "init") == "5baud");
+  CHECK(numField(r.out.last("\"t\":\"modd\""), "n") == 1);
+  r.d->command("MODSCAN F 36 30");  // capetele inversate se accepta; 33 se sare
+  std::string m = r.out.last("\"t\":\"mods\"");
+  CHECK(field(m, "from") == "30" && field(m, "to") == "36" && numField(m, "n") == 6);
+  runFor(*r.d, r.clk, 8000);
+  CHECK(numField(r.out.last("\"t\":\"modd\""), "n") == 0);
+  int e0 = r.out.count("\"c\":\"modscan\"");
+  r.d->command("MODSCAN F 00");
+  r.d->command("MODSCAN F 10 F5");
+  r.d->command("MODSCAN X");
+  CHECK(r.out.count("\"c\":\"modscan\"") - e0 == 3);
+  r.link.noLoop = true;  // cablaj gresit: scanarea nu porneste
+  r.d->command("MODSCAN");
+  std::string d = r.out.last("\"t\":\"modd\"");
+  CHECK(d.find("\"abort\":true") != npos && field(d, "err").find("cablaj") != npos);
+  CHECK(!r.d->busy());
+  CHECK(allJson(r.out));
+}
+
+TEST(diag_kline_modscan_stops_poll_and_command_aborts) {
+  KDiagRig r;
+  r.link.absModule = true;
+  r.d->command("POLL L=01");
+  runFor(*r.d, r.clk, 6000);
+  CHECK(r.d->polling());
+  int stop0 = r.link.stopComms;
+  r.d->command("MODSCAN F 01 EF");
+  CHECK(r.link.stopComms == stop0 + 1);  // sesiunea cu motorul se inchide inainte de scanare
+  CHECK(!r.d->polling());
+  runFor(*r.d, r.clk, 15000);  // ~27 adrese
+  size_t n0 = r.out.lines.size();
+  r.d->command("STOP");  // oprire la cerere (pana aici: ~27 adrese, deci doar motorul, 0x10)
+  std::string d = r.out.last("\"t\":\"modd\"");
+  CHECK(d.find("\"abort\":true") != npos && numField(d, "n") == 1);
+  runFor(*r.d, r.clk, 3000);
+  CHECK(r.out.countFrom(n0, "\"t\":\"modp\"") == 0);
+  r.d->command("POLL L=01");  // revenirea la valorile live ale motorului
+  runFor(*r.d, r.clk, 8000);
+  CHECK(r.d->polling() && r.d->connected());
+  CHECK(r.out.countFrom(n0, "\"t\":\"l\",\"id\":\"01\"") > 5);
+  CHECK(allJson(r.out));
+}
+
+TEST(diag_kline_module_session_abs) {
+  KDiagRig r;
+  r.link.absModule = true;
+  r.d->command("CONNECT @28");
+  CHECK(r.d->connected());
+  std::string st = r.out.last("\"t\":\"st\"");
+  CHECK(field(st, "s") == "connected" && field(st, "ta") == "28" && field(st, "m") == "28");
+  CHECK(r.link.absStarts == 1 && r.link.startComms == 0);
+  CHECK(r.store.saves == 0);  // profilul motorului nu se schimba
+  r.d->command("INFO");
+  runFor(*r.d, r.clk, 15000);
+  std::string i80;
+  for (auto& l : r.out.lines)
+    if (l.find("\"k\":\"1a\",\"o\":\"80\"") != npos) i80 = l;
+  CHECK(field(i80, "d") == hexOf("ABS-SIM DEMO") && field(i80, "m") == "28");
+  std::string kb = r.out.last("\"k\":\"kb\"");
+  CHECK(field(kb, "d") == "E98F" && field(kb, "ecu") == "28" && field(kb, "m") == "28");
+  CHECK(r.out.count("\"t\":\"obd\"") == 0 && r.out.count("\"k\":\"vin\"") == 0);  // OBD doar la motor
+  CHECK(field(r.out.last("\"t\":\"infod\""), "m") == "28");
+  r.d->command("DTC");
+  std::string dt = r.out.last("\"t\":\"dtc\"");
+  CHECK(field(dt, "m") == "28" && dt.find("{\"c\":\"5021\",\"s\":\"20\"}") != npos);
+  CHECK(dt.find("0130") == npos);  // erorile motorului nu apar la ABS
+  CHECK(field(r.out.last("\"t\":\"dtcd\""), "m") == "28");
+  r.sim.control("abs", 1);  // defect prezent acum (martor ABS aprins)
+  r.d->command("CLEAR");
+  std::string c = r.out.last("\"t\":\"clr\"");
+  CHECK(c.find("\"ok\":true") != npos && field(c, "m") == "28");
+  dt = r.out.last("\"t\":\"dtc\"");
+  CHECK(dt.find("{\"c\":\"5021\",\"s\":\"E0\"}") != npos);  // prezent: ramane dupa stergere
+  r.sim.control("abs", 0);
+  r.d->command("CLEAR");
+  CHECK(r.out.last("\"t\":\"dtc\"").find("\"list\":[]") != npos);
+  // sesiunea cu modulul se pastreaza in repaus (TesterPresent), fara reinitializari
+  int tp0 = r.link.count(0x3E);
+  runFor(*r.d, r.clk, 12000);
+  CHECK(r.d->connected() && r.link.absStarts == 1);
+  CHECK(r.link.count(0x3E) - tp0 >= 4);
+  // inapoi la motor: erorile lui sunt neatinse
+  r.d->command("CONNECT");
+  st = r.out.last("\"t\":\"st\"");
+  CHECK(field(st, "ta") == "10" && field(st, "m").empty());
+  r.d->command("DTC");
+  dt = r.out.last("\"t\":\"dtc\"");
+  CHECK(field(dt, "m").empty() && dt.find("0130") != npos && dt.find("0505") != npos);
+  // POLL inchide sesiunea cu modulul si citeste motorul
+  r.d->command("CONNECT @28");
+  CHECK(field(r.out.last("\"t\":\"st\""), "m") == "28");
+  size_t n0 = r.out.lines.size();
+  r.d->command("POLL L=01");
+  runFor(*r.d, r.clk, 6000);
+  CHECK(r.d->polling());
+  CHECK(r.out.countFrom(n0, "\"t\":\"l\",\"id\":\"01\"") > 5);
+  CHECK(field(r.out.last("\"t\":\"st\""), "m").empty());
+  CHECK(allJson(r.out));
+}
+
+TEST(diag_kline_module_absent_and_invalid) {
+  KDiagRig r;
+  int e0 = r.out.count("\"c\":\"connect\"");
+  r.d->command("CONNECT @33");
+  r.d->command("CONNECT @00");
+  r.d->command("CONNECT @F0");
+  r.d->command("CONNECT @ZZ");
+  CHECK(r.out.count("\"c\":\"connect\"") - e0 == 4);
+  CHECK(!r.d->connected());
+  r.d->command("CONNECT @28");  // niciun ABS pe linie
+  CHECK(!r.d->connected());
+  std::string st = r.out.last("\"t\":\"st\"");
+  CHECK(field(st, "s") == "error");
+  CHECK(r.out.count("Niciun raspuns la adresa 0x28") >= 1);
+  CHECK(r.link.startComms == 0);  // calculatorul de motor (0x10) nu a fost deranjat
+  r.d->command("DTC");  // nu se conecteaza pe ascuns la motor
+  CHECK(r.out.last("\"t\":\"dtc\"").empty() || field(r.out.last("\"t\":\"dtc\""), "m") == "28");
+  CHECK(r.link.startComms == 0);
+  CHECK(allJson(r.out));
+}
+
+TEST(diag_demo_modscan_and_abs) {
+  DemoRig r;
+  r.d->command("DEMO 1");
+  r.d->command("MODSCAN");
+  runFor(*r.d, r.clk, 60000);
+  std::string d = r.out.last("\"t\":\"modd\"");
+  CHECK(numField(d, "n") == 2 && d.find("\"abort\":false") != npos);
+  CHECK(field(r.out.last("\"t\":\"mod\",\"a\":\"28\""), "kb") == "E98F");
+  CHECK(r.out.count("\"t\":\"mod\",\"a\":\"10\"") == 1);
+  r.d->command("CONNECT @28");
+  std::string st = r.out.last("\"t\":\"st\"");
+  CHECK(field(st, "s") == "connected" && field(st, "m") == "28" && field(st, "ta") == "28");
+  CHECK(field(st, "link").find("ABS") != npos);
+  r.d->command("DTC");
+  CHECK(r.out.last("\"t\":\"dtc\"").find("{\"c\":\"5021\",\"s\":\"20\"}") != npos);
+  r.d->command("CLEAR");
+  CHECK(r.out.last("\"t\":\"dtc\"").find("\"list\":[]") != npos);
+  r.d->command("SIM abs=1");
+  r.d->command("DTC");
+  CHECK(r.out.last("\"t\":\"dtc\"").find("{\"c\":\"5021\",\"s\":\"E0\"}") != npos);
+  r.d->command("INFO");
+  runFor(*r.d, r.clk, 8000);
+  CHECK(r.out.count(hexOf("ABS-SIM DEMO").c_str()) == 1);
+  CHECK(field(r.out.last("\"k\":\"kb\""), "init") == "sim");
+  r.d->command("CONNECT @40");  // nimic la 0x40 in demo
+  CHECK(!r.d->connected());
+  CHECK(r.out.count("niciun modul la adresa 0x40") == 1);
+  r.d->command("CONNECT");  // motorul: erorile lui sunt inca acolo (nu s-a resetat simulatorul)
+  CHECK(r.d->connected());
+  r.d->command("DTC");
+  std::string dt = r.out.last("\"t\":\"dtc\"");
+  CHECK(field(dt, "m").empty() && dt.find("0130") != npos);
+  CHECK(allJson(r.out));
+}
+
+// ---------------------------------------------------------------- tensiunea bateriei / demaror
+
+TEST(diag_vbat_stream_and_vcap) {
+  Clock clk;
+  Links L;
+  Config cfg;
+  CaptureOut out;
+  ScriptAdc vb(clk);
+  Diag d(clk, out, L, cfg, nullptr, nullptr);
+  d.command("VCAP");  // fara intrare: eroare clara
+  CHECK(out.last("\"t\":\"err\"").find("\"c\":\"vcap\"") != npos);
+  d.setVbat(&vb);
+  d.command("HELLO");
+  CHECK(out.last("\"t\":\"hello\"").find("\"vbat\":true") != npos);
+  CHECK(out.last("\"t\":\"hello\"").find("\"mods\":true") != npos);
+  runFor(d, clk, 3000);
+  CHECK(out.count("\"t\":\"vbat\"") == 0);  // dezactivat implicit (divizorul e optional)
+  d.command("CFG vb=1");
+  CHECK(out.last("\"t\":\"cfg\"").find("\"vb\":1") != npos);
+  runFor(d, clk, 3000);
+  CHECK(out.count("\"t\":\"vbat\",\"mv\":1145") >= 5);
+  vb.crankAt = clk.ms() + 1000;
+  size_t n0 = out.lines.size();
+  d.command("VCAP 4000");
+  CHECK(field(out.last("\"t\":\"st\""), "s") == "vcap");
+  runFor(d, clk, 4500);
+  std::string v = out.last("\"s\":\"done\"");
+  CHECK(!v.empty());
+  CHECK(numField(v, "ms") == 4000);
+  long n = numField(v, "n");
+  CHECK(n >= 1900 && n <= 2001);  // ~un esantion la 2 ms
+  long mn = numField(v, "min"), tmin = numField(v, "tmin");
+  printf("    captura: n=%ld min=%ld mV la %ld ms, v0=%ld v1=%ld max=%ld\n", n, mn, tmin, numField(v, "v0"),
+         numField(v, "v1"), numField(v, "max"));
+  CHECK(mn >= 868 && mn <= 880);         // minimul sustinut (medii pe 20 ms), nu un varf de zgomot
+  CHECK(tmin >= 1000 && tmin <= 1800);  // in timpul demarorului
+  CHECK(numField(v, "v0") == 1145);     // repaus inainte de pornire
+  CHECK(numField(v, "v1") == 1270);     // incarcare dupa pornire
+  CHECK(numField(v, "max") == 1270);
+  size_t envAt = v.find("\"env\":[");
+  CHECK(envAt != npos);
+  int buckets = 0;
+  for (size_t i = envAt; i < v.size(); i++) buckets += v.compare(i, 2, "[8") == 0 || v.compare(i, 2, "[9") == 0 ||
+                                                       v.compare(i, 2, "[1") == 0;
+  CHECK(buckets == 40);  // anvelopa pe 100 ms
+  size_t iDone = 0;
+  for (size_t i = n0; i < out.lines.size(); i++)
+    if (out.lines[i].find("\"s\":\"done\"") != npos) iDone = i;
+  int slow = 0;
+  for (size_t i = n0; i < iDone; i++) slow += out.lines[i].find("\"t\":\"vbat\"") != npos;
+  CHECK(slow == 0);                                  // in captura nu se trimit si valorile lente
+  CHECK(out.countFrom(iDone, "\"t\":\"vbat\"") >= 1);  // dupa captura, da
+  CHECK(field(out.last("\"t\":\"st\""), "s") == "idle");
+  CHECK(validJson(v));
+  // oprire la cerere
+  d.command("VCAP 8000");
+  runFor(d, clk, 1000);
+  d.command("STOP");
+  std::string ab = out.last("\"s\":\"abort\"");
+  CHECK(!ab.empty() && numField(ab, "ms") >= 900 && numField(ab, "ms") <= 1100);
+  CHECK(ab.find("\"v1\"") == npos);
+  CHECK(allJson(out));
+}
+
+TEST(diag_demo_vcap_cranking_and_poll_resume) {
+  DemoRig r;
+  SimVbatAdc vb(r.sim);
+  r.d->setVbat(&vb);
+  r.d->command("DEMO 1");
+  r.d->command("SIM auto=0 eng=0");
+  r.d->command("POLL L=01");
+  runFor(*r.d, r.clk, 6000);
+  CHECK(r.d->polling());
+  size_t n0 = r.out.lines.size();
+  r.d->command("VCAP 5000");
+  runFor(*r.d, r.clk, 1000);
+  r.d->command("SIM eng=1");  // pornire in timpul capturii: comanda SIM nu o intrerupe
+  runFor(*r.d, r.clk, 4500);
+  std::string v = r.out.last("\"s\":\"done\"");
+  CHECK(!v.empty());
+  long mn = numField(v, "min"), v0 = numField(v, "v0"), v1 = numField(v, "v1");
+  printf("    demo: v0=%.2f V, minim la demaror %.2f V, v1=%.2f V\n", v0 * 11 / 1000.0, mn * 11 / 1000.0,
+         v1 * 11 / 1000.0);
+  CHECK(v0 * 11 >= 12400 && v0 * 11 <= 12800);  // baterie in repaus ~12,6 V
+  CHECK(mn * 11 >= 9300 && mn * 11 <= 10400);   // ~10 V cat merge demarorul
+  CHECK(v1 * 11 >= 12900);                      // dupa pornire: incarcare
+  // in captura nu s-a cerut nimic de la ECU; dupa ea citirea continua singura
+  size_t iDone = 0;
+  for (size_t i = n0; i < r.out.lines.size(); i++)
+    if (r.out.lines[i].find("\"s\":\"done\"") != npos) iDone = i;
+  int during = 0;
+  for (size_t i = n0; i < iDone; i++) during += r.out.lines[i].find("\"t\":\"l\"") != npos;
+  CHECK(during == 0);
+  CHECK(r.out.countFrom(iDone, "\"s\":\"polling\"") >= 1);
+  runFor(*r.d, r.clk, 3000);
+  CHECK(r.d->polling());
+  CHECK(r.out.countFrom(iDone, "\"t\":\"l\",\"id\":\"01\"") > 10);
+  // VCAP STOP renunta la captura, dar citirea live continua (STOP ar opri-o)
+  r.d->command("VCAP 8000");
+  runFor(*r.d, r.clk, 500);
+  r.d->command("VCAP STOP");
+  CHECK(!r.out.last("\"s\":\"abort\"").empty());
+  CHECK(r.d->polling());
+  size_t n1 = r.out.lines.size();
+  runFor(*r.d, r.clk, 2000);
+  CHECK(r.out.countFrom(n1, "\"t\":\"l\",\"id\":\"01\"") > 5);
+  CHECK(allJson(r.out));
+}
+
+TEST(diag_kline_vcap_then_poll_reinit) {
+  KDiagRig r;
+  ScriptAdc vb(r.clk);
+  r.d->setVbat(&vb);
+  r.d->command("POLL L=01");
+  runFor(*r.d, r.clk, 6000);
+  CHECK(r.d->polling());
+  int sc0 = r.link.startComms;
+  r.d->command("VCAP 8000");  // > P3max: sesiunea expira in ECU
+  runFor(*r.d, r.clk, 8500);
+  CHECK(!r.out.last("\"s\":\"done\"").empty());
+  size_t n0 = r.out.lines.size();
+  runFor(*r.d, r.clk, 6000);
+  CHECK(r.d->polling() && r.d->connected());
+  CHECK(r.link.startComms == sc0 + 1);  // o singura reinitializare, fara cautare completa
+  CHECK(r.out.countFrom(n0, "\"t\":\"l\",\"id\":\"01\"") > 5);
 }
 
 int main(int argc, char** argv) {

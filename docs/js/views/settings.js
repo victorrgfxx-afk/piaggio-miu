@@ -1,7 +1,7 @@
 import { icon } from '../icons.js';
 import { PROFILE_APP, exportProfile, importProfile, validateProfile } from '../profiles.js';
 import { download } from '../recorder.js';
-import { ADC_DEFAULTS, adcValue, ntcMv } from '../sensors.js';
+import { ADC_DEFAULTS, VBAT_DEFAULTS, adcValue, ntcMv, vbatVolts } from '../sensors.js';
 import { DEFAULTS, idb } from '../store.js';
 import { esc, fmt } from '../util.js';
 import { APP_VERSION } from '../version.js';
@@ -42,7 +42,7 @@ export default {
   section: 'tools',
   eyebrow: 'Preferințe',
   title: 'Aplicația, pe gustul tău.',
-  sub: 'Aspect, scuter, profilul MIU, senzorul propriu, comportament la conectare și datele salvate în acest browser.',
+  sub: 'Aspect, scuter, profilul MIU, senzorul propriu, tensiunea bateriei, comportament la conectare și datele salvate în acest browser.',
 
   mount(root, ctx) {
     const { settings, profiles, model, session } = ctx;
@@ -89,6 +89,16 @@ export default {
             .join('')}</div></div>
         <div class="grid" data-afields style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px"></div>
         <dl class="kv" data-apreview style="margin-top:14px"></dl>
+      </article>
+      <article class="card s6"><div class="card-t">Tensiune baterie (GPIO35)</div>
+        <p class="card-sub">Divizorul de 100 kΩ / 10 kΩ (+ 100 nF) de pe +12 V al mufei de diagnoză spre GPIO35 (montaj în <a href="#/ajutor">Ajutor</a>). Pentru testul bateriei, al demarorului și al încărcării din pagina <a href="#/moto">Motocicletă</a>.</p>
+        <div class="opt"><div><b>Divizor montat</b><span data-vbstate>Interfața trimite tensiunea de 2 ori pe secundă.</span></div><span class="switch"><input type="checkbox" data-vbon ${settings.vbat && settings.vbat.on ? 'checked' : ''}><i></i></span></div>
+        <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px">
+          <label class="field"><span>Raportul divizorului</span><input class="input" data-vbratio inputmode="decimal"><small class="card-sub">(R3 + R4) / R4 — 11 pentru 100 k / 10 k</small></label>
+          <div class="field"><span>Calibrare cu multimetrul (V)</span><div style="display:flex;gap:6px"><input class="input" data-vbmeas inputmode="decimal" placeholder="ex. 12,64" style="min-width:0"><button class="btn sm" data-vbcal>Calibrează</button></div><small class="card-sub">tensiunea la bornele bateriei, măsurată acum</small></div>
+        </div>
+        <dl class="kv" data-vbprev style="margin-top:14px"></dl>
+        <div class="btns" style="margin-top:12px"><button class="btn sm" data-vbreset>${icon('refresh', 13)} Fără calibrare</button></div>
       </article>
       <article class="card s6"><div class="card-t">Conectare</div>
         <div class="opt"><div><b>Citire live automată</b><span>Pornește citirea parametrilor imediat ce MIU răspunde.</span></div><span class="switch"><input type="checkbox" data-autopoll ${settings.autoPoll ? 'checked' : ''}><i></i></span></div>
@@ -295,6 +305,80 @@ export default {
     adcUi();
     preview();
 
+    // ---------------------------------------------------------- tensiunea bateriei (GPIO35)
+    const vbc = () => ({ ...VBAT_DEFAULTS, ...(settings.vbat || {}) });
+    const vbNow = () => (model.vbat && model.now() - model.vbat.at < 3000 ? model.vbat : null);
+    const vbSync = () => {
+      // interfata tine minte setarea; in demo intrarea e mereu activa
+      if (ctx.link && ctx.link.state === 'open' && model.dev && model.dev.vbat && !ctx.isDemo()) ctx.send(`CFG vb=${vbc().on ? 1 : 0}`).catch((e) => ctx.toast(e.message, 'bad'));
+    };
+    const vbUi = () => {
+      const c = vbc();
+      $('[data-vbratio]').value = String(c.ratio).replace('.', ',');
+      $('[data-vbon]').checked = !!c.on;
+      lastVb = null;
+    };
+    onChange('[data-vbon]', (e) => {
+      settings.vbat = { ...vbc(), on: e.target.checked };
+      ctx.save();
+      vbSync();
+      lastVb = null;
+    });
+    onChange('[data-vbratio]', (e) => {
+      const v = num(e.target.value);
+      if (v === null || v < 2 || v > 30) ctx.toast('Raport invalid (între 2 și 30; 11 pentru 100 k / 10 k): am păstrat valoarea veche.', 'warn');
+      else {
+        settings.vbat = { ...vbc(), ratio: v, cal: 1 };
+        ctx.save();
+        ctx.toast('Raport salvat (calibrarea a fost resetată).');
+      }
+      vbUi();
+    });
+    $('[data-vbcal]').addEventListener('click', () => {
+      const m = num($('[data-vbmeas]').value);
+      const a = vbNow();
+      if (!a) return ctx.toast('Nu primesc tensiunea de la interfață: conectează-te și pornește „Divizor montat”.', 'warn');
+      if (m === null || m < 8 || m > 16) return ctx.toast('Scrie tensiunea măsurată la baterie, între 8 și 16 V.', 'warn');
+      const c = vbc();
+      const raw = vbatVolts(a.mv, { ...c, cal: 1 });
+      const cal = raw > 0 ? m / raw : 0;
+      if (!(cal >= 0.8 && cal <= 1.2)) return ctx.toast(`Diferență prea mare (${fmt(raw, 2)} V citit față de ${fmt(m, 2)} V măsurat): verifică rezistențele divizorului și raportul.`, 'bad', 8000);
+      settings.vbat = { ...c, cal: Math.round(cal * 10000) / 10000 };
+      ctx.save();
+      $('[data-vbmeas]').value = '';
+      ctx.toast(`Calibrat: ×${fmt(cal, 3)}.`);
+      lastVb = null;
+    });
+    $('[data-vbreset]').addEventListener('click', () => {
+      settings.vbat = { ...vbc(), cal: 1 };
+      ctx.save();
+      lastVb = null;
+    });
+    let lastVb = null;
+    const vbPreview = () => {
+      const c = vbc();
+      const a = vbNow();
+      const demo = ctx.isDemo();
+      const rows = [];
+      if (model.dev && !model.dev.vbat) rows.push(['Interfața', `firmware ${model.dev.fw} fără intrarea de tensiune (actualizează-l din Firmware)`]);
+      else if (a) {
+        const k = demo ? VBAT_DEFAULTS : c;
+        rows.push(['Acum', `${fmt(a.mv, 0)} mV pe pin → ${fmt(vbatVolts(a.mv, k), 2)} V`]);
+      } else rows.push(['Acum', !ctx.link ? 'interfața nu e conectată' : demo || c.on ? 'aștept tensiunea…' : 'oprit']);
+      rows.push(['Calibrare', demo ? 'în demo: fără (simulatorul e „cablat” exact 1:11)' : c.cal === 1 ? 'fără (×1)' : `×${fmt(c.cal, 4)}`]);
+      rows.push(['Domeniu', `până la ≈ ${fmt((2450 * c.ratio) / 1000, 0)} V (ADC precis până la 2450 mV pe pin)`]);
+      const html = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+      if (html !== lastVb) {
+        lastVb = html;
+        $('[data-vbprev]').innerHTML = html;
+        const st = $('[data-vbstate]');
+        const t = demo ? 'În modul demo intrarea e mereu activă.' : 'Interfața trimite tensiunea de 2 ori pe secundă; nu porni fără divizor (pinul ar rămâne în aer).';
+        if (st.textContent !== t) st.textContent = t;
+      }
+    };
+    vbUi();
+    vbPreview();
+
     // ---------------------------------------------------------- stocare
     const storeInfo = async () => {
       const el = $('[data-store]');
@@ -365,6 +449,7 @@ export default {
           for (const k of Object.keys(DEFAULTS)) if (k in s) settings[k] = s[k];
           settings.vehicle = { ...DEFAULTS.vehicle, ...(s.vehicle || {}) };
           settings.adc = { ...DEFAULTS.adc, ...(s.adc || {}) };
+          settings.vbat = { ...DEFAULTS.vbat, ...(s.vbat || {}) };
           if (!Array.isArray(settings.pins)) settings.pins = [];
           if (!Array.isArray(settings.charts)) settings.charts = [...DEFAULTS.charts];
           let n = 0;
@@ -447,6 +532,7 @@ export default {
           if (el) el.textContent = fw;
         }
         preview();
+        vbPreview();
       },
       destroy() {
         if (offProfile) offProfile();

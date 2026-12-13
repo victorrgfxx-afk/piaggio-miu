@@ -1,6 +1,7 @@
 #include "ecusim.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 namespace pmiu {
@@ -36,8 +37,8 @@ static float autoThr(float t) {
 }
 
 EcuSim::EcuSim(IClock& clk)
-    : manual(false), engineOn(true), thrSet(0), tpsFault(false), _c(clk), _last(0), _init(false), _cycT(0), _nd(0),
-      _starts(0) {
+    : manual(false), engineOn(true), thrSet(0), tpsFault(false), absFault(false), _c(clk), _last(0), _init(false),
+      _cycT(0), _nd(0), _nad(0), _starts(0) {
   reset();
 }
 
@@ -46,7 +47,7 @@ void EcuSim::reset() {
   _e.amb = 16;
   _e.eng = 16;
   _e.air = 17;
-  _e.batt = 12.6f;
+  _e.batt = 12.62f;
   _e.baro = 1004;
   _e.stepper = 70;
   _e.lam = 0.45f;
@@ -57,10 +58,30 @@ void EcuSim::reset() {
   engineOn = true;
   thrSet = 0;
   tpsFault = false;
-  _starts = 812;
+  absFault = false;
+  _starts = 813;  // 812 porniri anterioare + cea curenta
+  // simulatorul porneste cu motorul deja pornit (ca un scuter lasat la ralanti); demarorul (CRANK_S) se
+  // simuleaza la urmatoarele porniri (SIM eng=0 -> eng=1, ex. in testul instalatiei electrice)
+  _e.running = true;
+  _e.rpm = 900;
   _nd = 0;
   setDtc(0x0130, 0x20);  // sonda lambda: memorata, nu e prezenta acum
   setDtc(0x0505, 0x20);  // ralanti (stepper): memorata
+  _nad = 0;
+  setAbsDtc(0x5021, 0x20);  // C1021 (cod de producator, inventat pentru demo): memorat
+}
+
+void EcuSim::setAbsDtc(uint16_t code, uint8_t st) {
+  for (int i = 0; i < _nad; i++)
+    if (_adtc[i] == code) {
+      _adst[i] = st;
+      return;
+    }
+  if (_nad < 4) {
+    _adtc[_nad] = code;
+    _adst[_nad] = st;
+    _nad++;
+  }
 }
 
 void EcuSim::setDtc(uint16_t code, uint8_t st) {
@@ -106,13 +127,23 @@ void EcuSim::step(float dt) {
     on = engineOn;
   }
   e.thr += (thrCmd - e.thr) * lagK(dt, 0.12f);
-  if (on && !e.running) {
-    e.running = true;
-    e.startT = e.t;
-    e.rpm = 900;  // demaror
-    _starts++;
-  } else if (!on && e.running) {
+  if (on && !e.running && !e.cranking) {
+    e.cranking = true;  // demarorul invarte motorul pana porneste
+    e.crankT = 0;
+  } else if (!on) {
     e.running = false;
+    e.cranking = false;
+  }
+  if (e.cranking) {
+    e.crankT += dt;
+    e.rpm = 320.0f + 60.0f * sinf(e.crankT * 6.2832f * 3.0f);  // ~3 compresii pe secunda
+    if (e.crankT >= CRANK_S) {
+      e.cranking = false;
+      e.running = true;
+      e.startT = e.t;
+      e.rpm = 1300;
+      _starts++;
+    }
   }
   float warm = clampf((e.eng - 20.0f) / 40.0f, 0, 1);
   e.rpmIdle = 1950.0f - 300.0f * warm;
@@ -121,7 +152,7 @@ void EcuSim::step(float dt) {
     float rpmT = e.rpmIdle + (e.thr / 100.0f) * (8200.0f - e.rpmIdle);
     e.rpm += (rpmT - e.rpm) * lagK(dt, 0.45f);
     e.runTime += dt;
-  } else {
+  } else if (!e.cranking) {
     e.rpm += (0 - e.rpm) * lagK(dt, 0.25f);
     if (e.rpm < 30) e.rpm = 0;
   }
@@ -134,9 +165,14 @@ void EcuSim::step(float dt) {
   e.eng += (engT - e.eng) * clampf(dt / tau, 0, 1);
   float airT = e.amb + 4.0f + (e.eng - e.amb) * 0.12f - e.speed * 0.05f;
   e.air += (airT - e.air) * lagK(dt, 20.0f);
-  float bT = 12.55f;
-  if (e.running) bT = e.rpm < 2500 ? 13.6f + clampf((e.rpm - 1500.0f) / 1000.0f, 0, 1) * 0.6f : 14.2f;
-  e.batt += (bT - e.batt) * lagK(dt, 1.5f);
+  if (e.cranking) {
+    // demarorul trage curent mare: ~10 V, cu o scadere la fiecare compresie si un varf scurt la cuplare
+    e.batt = e.crankT < 0.008f ? 9.4f : 10.3f - 0.35f * sinf(e.crankT * 6.2832f * 3.0f);
+  } else {
+    float bT = 12.62f;
+    if (e.running) bT = e.rpm < 2500 ? 13.6f + clampf((e.rpm - 1500.0f) / 1000.0f, 0, 1) * 0.6f : 14.2f;
+    e.batt += (bT - e.batt) * lagK(dt, 1.5f);
+  }
 
   e.cutoff = e.running && e.thr < 1.0f && e.rpm > e.rpmIdle + 900.0f;
   e.coldStart = e.running && e.eng < 45.0f;
@@ -319,7 +355,9 @@ int EcuSim::handle(const uint8_t* q, int n, uint8_t* r, int max) {
 
 bool EcuSim::control(const char* key, long v) {
   update();
-  if (!strcmp(key, "auto")) {
+  if (!strcmp(key, "reset")) {
+    reset();
+  } else if (!strcmp(key, "auto")) {
     manual = v == 0;
     if (!manual) engineOn = true;
   } else if (!strcmp(key, "eng")) {
@@ -331,6 +369,12 @@ bool EcuSim::control(const char* key, long v) {
     thrSet = clampf((float)v, 0, 100);
   } else if (!strcmp(key, "fault")) {
     tpsFault = v != 0;
+  } else if (!strcmp(key, "abs")) {
+    absFault = v != 0;
+    if (absFault) setAbsDtc(0x5021, 0xE0);  // prezent acum, martor ABS aprins
+    else
+      for (int i = 0; i < _nad; i++)
+        if (_adtc[i] == 0x5021 && _adst[i] == 0xE0) _adst[i] = 0x20;  // ramane memorat
   } else if (!strcmp(key, "amb")) {
     _e.amb = clampf((float)v, -20, 45);
   } else if (!strcmp(key, "cold")) {
@@ -338,6 +382,7 @@ bool EcuSim::control(const char* key, long v) {
       _e.eng = _e.amb;
       _e.air = _e.amb + 1;
       _e.running = false;
+      _e.cranking = false;
       _e.rpm = 0;
     }
   } else {
@@ -350,19 +395,112 @@ void EcuSim::describe(Json& j) {
   update();
   j.num("auto", manual ? 0 : 1).num("eng", _e.running ? 1 : 0).num("thr", (long)u(manual ? thrSet : _e.thr));
   j.num("fault", tpsFault ? 1 : 0).num("amb", (long)(_e.amb < 0 ? _e.amb - 0.5f : _e.amb + 0.5f));
+  j.num("abs", absFault ? 1 : 0).num("crank", _e.cranking ? 1 : 0);
+}
+
+// Modulul ABS simulat: doar ce are sens pentru diagnoza (identificare, erori, stergere, sesiune).
+int EcuSim::handleAbs(const uint8_t* q, int n, uint8_t* r, int max) {
+  update();
+  if (n < 1 || max < 40) return 0;
+  uint8_t sid = q[0];
+  switch (sid) {
+    case 0x10:
+      if (n == 2 && q[1] == 0x81) {
+        r[0] = 0x50;
+        r[1] = 0x81;
+        return 2;
+      }
+      return neg(r, sid, 0x12);
+    case 0x3E:
+      r[0] = 0x7E;
+      if (n > 1) {
+        r[1] = q[1];
+        return 2;
+      }
+      return 1;
+    case 0x1A: {
+      if (n != 2) return neg(r, sid, 0x12);
+      const char* t = nullptr;
+      if (q[1] == 0x80) t = "ABS-SIM DEMO";
+      else if (q[1] == 0x91) t = "DEMO-ABS-01";
+      else if (q[1] == 0x94) t = "ABS-SW-SIM-1.0";
+      if (!t) return neg(r, sid, 0x12);
+      r[0] = 0x5A;
+      r[1] = q[1];
+      return 2 + putStr(r + 2, max - 2, t);
+    }
+    case 0x18: {
+      if (n != 4) return neg(r, sid, 0x12);
+      int k = 0;
+      r[k++] = 0x58;
+      r[k++] = (uint8_t)_nad;
+      for (int i = 0; i < _nad && k + 3 <= max; i++) {
+        r[k++] = (uint8_t)(_adtc[i] >> 8);
+        r[k++] = (uint8_t)_adtc[i];
+        r[k++] = _adst[i];
+      }
+      return k;
+    }
+    case 0x14: {
+      if (n != 3) return neg(r, sid, 0x12);
+      int w = 0;
+      for (int i = 0; i < _nad; i++) {  // raman doar defectele prezente acum
+        if ((_adst[i] & 0x60) == 0x60) {
+          _adtc[w] = _adtc[i];
+          _adst[w] = _adst[i];
+          w++;
+        }
+      }
+      _nad = w;
+      r[0] = 0x54;
+      r[1] = q[1];
+      r[2] = q[2];
+      return 3;
+    }
+    default:
+      return neg(r, sid, 0x11);
+  }
 }
 
 bool SimTransport::connect(ILog& log) {
+  _on = false;
+  if (_tgt == EcuSim::ENGINE_ADDR) {
+    log.log('i', "DEMO: simulator MIU activ (date generate, nu de la scuter)");
+  } else if (_tgt == EcuSim::ABS_ADDR) {
+    log.log('i', "DEMO: modul ABS simulat la adresa 0x28 (date generate)");
+  } else {
+    char m[64];
+    snprintf(m, sizeof m, "DEMO: niciun modul la adresa 0x%02X", (unsigned)_tgt);
+    _c.delayMs(1500);
+    log.log('w', m);
+    return false;
+  }
   _on = true;
-  _s.reset();
-  log.log('i', "DEMO: simulator MIU activ (date generate, nu de la scuter)");
   return true;
+}
+
+int SimTransport::probeAddr(uint8_t addr, bool slow, ModuleInfo* out) {
+  _on = false;  // ca pe linia K: sondarea inchide sesiunea curenta
+  _c.delayMs(slow ? PROBE_SLOW_MS : PROBE_MS);
+  bool eng = addr == EcuSim::ENGINE_ADDR;
+  bool abs = addr == EcuSim::ABS_ADDR && !slow;  // ABS-ul simulat stie doar fast init
+  if (!eng && !abs) return 0;
+  if (out) {
+    out->addr = addr;
+    out->src = addr;
+    out->kb1 = eng ? 0xEF : 0xE9;
+    out->kb2 = 0x8F;
+    out->kwp = true;
+    out->slow = slow;
+    out->nrc = 0;
+  }
+  return 1;
 }
 
 int SimTransport::request(const uint8_t* req, int n, uint8_t* rsp, int max, uint32_t) {
   if (!_on) return TR_NOLINK;
   _txDone = _c.ms();
-  int k = _s.handle(req, n, rsp, max);
+  int k = _tgt == EcuSim::ABS_ADDR ? _s.handleAbs(req, n, rsp, max) : _s.handle(req, n, rsp, max);
   // ~1 ms pe octet la 10400 baud + antet/checksum + pauzele P2/P3
   _c.delayMs(_lat + (uint32_t)n + (uint32_t)(k > 0 ? k : 0) + 8);
   return k > 0 ? k : TR_TIMEOUT;

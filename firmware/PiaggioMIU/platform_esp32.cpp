@@ -51,6 +51,7 @@ void NvsStore::load(Config& c) {
   c.sess = p.getUChar("sess", 1);
   c.adc = p.getUChar("adc", 0);
   c.addr = p.getUChar("ta", 0);
+  c.vbat = p.getUChar("vb", 0);
   c.baud = p.getUShort("bd", 0);
   p.end();
 }
@@ -66,6 +67,7 @@ void NvsStore::save(const Config& c) {
   p.putUChar("sess", c.sess);
   p.putUChar("adc", c.adc);
   p.putUChar("ta", c.addr);
+  p.putUChar("vb", c.vbat);
   p.putUShort("bd", c.baud);
   p.end();
 }

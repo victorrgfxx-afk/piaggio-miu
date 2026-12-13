@@ -17,6 +17,15 @@ static const uint32_t SLOW_PERIOD = 2000;
 static const uint32_t RECONNECT_PERIOD = 4000;
 static const uint32_t STAT_PERIOD = 2000;
 static const uint32_t ADC_PERIOD = 500;
+static const uint32_t VBAT_PERIOD = 500;
+// Captura tensiunii la pornire (VCAP): esantion la ~2 ms, medii pe blocuri de 20 ms (filtreaza zgomotul
+// ADC si varfurile de cateva ms de la cuplarea demarorului), anvelopa min/max pe 100 ms.
+static const uint32_t VCAP_PERIOD = 2;
+static const uint32_t VCAP_BLOCK = 20;
+static const uint32_t VCAP_BUCKET = 100;
+static const uint32_t VCAP_DEF = 6000;
+static const uint32_t VCAP_MIN = 1000;
+static const uint32_t VCAP_MAX = 10000;  // = VCAP_BUCKETS * VCAP_BUCKET
 
 // Optiunile de identificare (KWP2000 1A xx) citite de INFO. 0x80 = tabel complet (format Marelli),
 // 0x90..0x9C = campurile standard ISO 14230-3 (VIN, numere hardware/software, data programarii...).
@@ -30,9 +39,11 @@ struct DtcMethod {
   uint8_t n;
 };
 static const DtcMethod DTC_M[] = {
-    {{0x18, 0x00, 0xFF, 0x00}, 4},  // readDTCByStatus: erori memorate + stare, grupa powertrain
+    // readDTCByStatus: erori memorate + stare. Grupa FF00 / FFFF: de obicei "toate grupele", dar valorile
+    // grupelor tin de fiecare ECU (ISO 14230-3); de aceea se incearca mai multe variante.
+    {{0x18, 0x00, 0xFF, 0x00}, 4},
     {{0x18, 0x02, 0xFF, 0x00}, 4},  // idem, varianta "identified DTC and status"
-    {{0x18, 0x00, 0xFF, 0xFF}, 4},  // idem, toate grupele
+    {{0x18, 0x00, 0xFF, 0xFF}, 4},
     {{0x18, 0x02, 0xFF, 0xFF}, 4},
     {{0x17, 0xFF, 0x00, 0x00}, 3},  // readStatusOfDTC
     {{0x13, 0xFF, 0x00, 0x00}, 3},  // readDiagnosticTroubleCodes (fara stare)
@@ -57,6 +68,7 @@ Diag::Diag(IClock& clk, IOut& out, const Links& links, Config& cfg, IConfigStore
       _cfg(cfg),
       _store(store),
       _adc(adc),
+      _vbat(nullptr),
       _main(nullptr),
       _demo(false),
       _stName("idle"),
@@ -71,15 +83,24 @@ Diag::Diag(IClock& clk, IOut& out, const Links& links, Config& cfg, IConfigStore
       _obdOk(false),
       _dtcM(-1),
       _clrM(-1),
+      _mDtcM(-1),
+      _mClrM(-1),
       _sessOk(-1),
       _scanSvc(0x21),
       _scanCur(0),
       _scanTo(0),
       _scanFound(0),
       _infoIdx(0),
+      _modAddr(0),
+      _msCur(0),
+      _msFrom(0),
+      _msTo(0),
+      _msFound(0),
+      _msSlow(false),
       _reconT(0),
       _statT(0),
       _adcT(0),
+      _vbatT(0),
       _rqT(0),
       _cycles(0),
       _cyclesAtStat(0),
@@ -87,6 +108,7 @@ Diag::Diag(IClock& clk, IOut& out, const Links& links, Config& cfg, IConfigStore
       _errs(0) {
   memset(_obdSup, 0, sizeof _obdSup);
   memset(_it, 0, sizeof _it);
+  memset(&_vc, 0, sizeof _vc);
   _jb[0] = 0;
 }
 
@@ -102,6 +124,21 @@ void Diag::log(char level, const char* msg) {
 void Diag::emitSimple(const char* t) {
   Json j(_jb, sizeof _jb);
   j.begin().str("t", t).end();
+  _o.line(j.c_str());
+}
+
+void Diag::tagMod(Json& j) {
+  if (!_modAddr) return;
+  char h[3];
+  hex2(_modAddr, h);
+  j.str("m", h);
+}
+
+void Diag::emitDone(const char* t) {
+  Json j(_jb, sizeof _jb);
+  j.begin().str("t", t);
+  tagMod(j);
+  j.end();
   _o.line(j.c_str());
 }
 
@@ -122,6 +159,12 @@ void Diag::emitSt(const char* s) {
   j.num("p3", k ? _l.k->p3() : 0);
   j.boolean("kwp", kwp());
   j.boolean("obd", _obdOk);
+  if (_main && _main->connected() && _main->target()) {
+    char ta[3];
+    hex2(_main->target(), ta);
+    j.str("ta", ta);
+  }
+  tagMod(j);
   j.end();
   _o.line(j.c_str());
 }
@@ -132,6 +175,7 @@ void Diag::emitCfg() {
   j.num("kf", _cfg.kForce).num("kp", _cfg.kPref).num("p4", _cfg.p4).num("p3", _cfg.p3);
   j.num("echo", _cfg.echo).num("sess", _cfg.sess).num("adc", _cfg.adc).num("ta", _cfg.addr);
   j.unum("bd", _cfg.baud ? _cfg.baud : 10400);
+  j.num("vb", _cfg.vbat);
   j.arrOpen("profiles");
   for (int i = 0; i < K_PROFILE_COUNT; i++) j.raw(i ? ",\"" : "\"").raw(K_PROFILES[i].name).raw("\"");
   j.arrClose();
@@ -213,6 +257,7 @@ void Diag::command(const char* line) {
     leaveTask();
     _mode = MD_IDLE;
     disconnectAll();
+    _modAddr = 0;
     emitSt("idle");
   } else if (!strcmp(s, "POLL")) cmdPoll(a);
   else if (!strcmp(s, "STOP")) {
@@ -228,6 +273,8 @@ void Diag::command(const char* line) {
   else if (!strcmp(s, "DEMO")) cmdDemo(a);
   else if (!strcmp(s, "CFG")) cmdCfg(a);
   else if (!strcmp(s, "SIM")) cmdSim(a);
+  else if (!strcmp(s, "MODSCAN")) cmdModScan(a);
+  else if (!strcmp(s, "VCAP")) cmdVcap(a);
   else emitErr("cmd", "comanda necunoscuta");
 }
 
@@ -235,26 +282,48 @@ void Diag::cmdHello() {
   Json j(_jb, sizeof _jb);
   j.begin().str("t", "hello").str("fw", FW_VERSION).str("dev", DEVICE_NAME).num("proto", 1);
   j.boolean("demo", _demo).boolean("sim", _l.sim != nullptr).boolean("adc", _adc != nullptr);
+  j.boolean("mods", true).boolean("vbat", _vbat != nullptr);
   j.end();
   _o.line(j.c_str());
   emitCfg();
   emitSt(_stName);
 }
 
+// CONNECT [K|S|A]: calculatorul de motor (linia K / simulator / automat).
+// CONNECT @xx: alt modul de pe linia K (ex. ABS), la adresa gasita de MODSCAN. Nu se salveaza: urmatorul
+// CONNECT fara @, POLL, DEMO sau DISCONNECT revine la calculatorul de motor.
 void Diag::cmdConnect(char* a) {
   char w = (char)toupper((unsigned char)a[0]);
-  if (w != 'K' && w != 'S') w = 'A';
+  uint8_t mod = 0;
+  if (w == '@') {
+    uint16_t v;
+    if (!parseHex16(a + 1, &v) || v < 0x01 || v > 0xEF || v == 0x33) {
+      emitErr("connect", "adresa invalida (ex: CONNECT @28; 01..EF, fara 33)");
+      return;
+    }
+    mod = (uint8_t)v;
+    w = 'A';
+  } else if (w != 'K' && w != 'S') {
+    w = 'A';
+  }
   leaveTask();
   _mode = MD_IDLE;
-  if (w == 'S') _demo = true;
+  if (w == 'S') {
+    if (!_demo && _l.simctl) _l.simctl->control("reset", 1);  // scuter simulat "proaspat"
+    _demo = true;
+  }
   if (w == 'K') _demo = false;
+  if (mod != _modAddr) _mDtcM = _mClrM = -1;  // alt modul: metodele lui se cauta din nou
+  _modAddr = mod;
   doConnect(w, false);
 }
 
 void Diag::cmdDemo(char* a) {
   leaveTask();
   _mode = MD_IDLE;
+  _modAddr = 0;
   if (a[0] == '1') {
+    if (_l.simctl) _l.simctl->control("reset", 1);
     _demo = true;
     doConnect('S', false);
   } else {
@@ -292,6 +361,8 @@ void Diag::cmdCfg(char* a) {
       _cfg.addr = (uint8_t)((v > 0 && v < 0xFF && v != 0xF1) ? v : 0);
     } else if (!strcmp(k, "bd")) {
       _cfg.baud = (uint16_t)((v >= 1200 && v <= 65000 && v != 10400) ? v : 0);
+    } else if (!strcmp(k, "vb")) {
+      _cfg.vbat = v ? 1 : 0;
     } else {
       continue;
     }
@@ -352,28 +423,34 @@ bool Diag::doConnect(char which, bool quick) {
   disconnectAll();
   emitSt("connecting");
   IDiagTransport* m = nullptr;
+  bool mod = _modAddr != 0;
   if (which == 'S' || (_demo && which == 'A')) {
-    if (_l.sim && _l.sim->connect(*this)) {
-      m = _l.sim;
-      _demo = true;
+    if (_l.sim) {
+      _l.sim->setModule(_modAddr);
+      if (_l.sim->connect(*this)) {
+        m = _l.sim;
+        _demo = true;
+      }
     }
   } else if (_l.k) {
     _demo = false;
     KLine* k = _l.k;
-    int forced = _cfg.kForce;
-    if (quick && forced < 0 && _cfg.kPref >= 0) forced = _cfg.kPref;
+    // Modul (CONNECT @xx): fast init si apoi init la 5 baud la adresa lui; profilul preferat al
+    // calculatorului de motor nu se foloseste si nu se modifica.
+    int forced = mod ? -1 : _cfg.kForce;
+    if (!mod && quick && forced < 0 && _cfg.kPref >= 0) forced = _cfg.kPref;
     k->setForced(forced);
-    k->setPreferred(_cfg.kPref);
+    k->setPreferred(mod ? -1 : _cfg.kPref);
     k->setP4(_cfg.p4);
     k->setP3(_cfg.p3);
     k->setEcho(_cfg.echo != 0);
     k->setBaud(_cfg.baud);
-    k->setTarget(_cfg.addr);
-    k->setMask(K_MASK_ALL);
+    k->setTarget(mod ? _modAddr : _cfg.addr);
+    k->setMask(mod ? K_MASK_MODULE : K_MASK_ALL);
     if (k->connect(*this)) {
       m = k;
       int pi = k->profileIndex();
-      if (pi >= 0 && pi != _cfg.kPref) {
+      if (!mod && pi >= 0 && pi != _cfg.kPref) {
         _cfg.kPref = (int8_t)pi;
         if (_store) _store->save(_cfg);
       }
@@ -390,7 +467,7 @@ bool Diag::doConnect(char which, bool quick) {
   emitSt("connected");
   startSession();
   tuneP3();
-  probeObd();
+  if (!mod) probeObd();  // OBD (SAE J1979) are sens doar la calculatorul de motor
   for (int i = 0; i < _n; i++) {  // suportul se reevalueaza (alt ECU / alta sesiune)
     _it[i].st = 0;
     _it[i].fails = 0;
@@ -504,6 +581,14 @@ void Diag::enterTask(Mode m, const char* st) {
 
 // Inchide o sarcina in curs (scanare / identificare) si revine la modul anterior.
 void Diag::leaveTask() {
+  if (_mode == MD_MODS) {
+    finishMods(true, nullptr);
+    return;
+  }
+  if (_mode == MD_VCAP) {
+    finishVcap(true);
+    return;
+  }
   if (_mode == MD_SCAN) {
     Json j(_jb, sizeof _jb);
     char sv[3];
@@ -511,7 +596,7 @@ void Diag::leaveTask() {
     j.begin().str("t", "scand").str("s", sv).num("n", _scanFound).boolean("abort", _scanCur < _scanTo).end();
     _o.line(j.c_str());
   } else if (_mode == MD_INFO) {
-    emitSimple("infod");
+    emitDone("infod");
   } else {
     return;
   }
@@ -527,6 +612,10 @@ void Diag::leaveTask() {
 //   O/o = OBD mod 01 PID; A=1 = si tensiunea de pe intrarea analogica
 void Diag::cmdPoll(char* a) {
   leaveTask();
+  if (_modAddr) {  // valorile live sunt ale calculatorului de motor: inchidem sesiunea cu modulul
+    _modAddr = 0;
+    disconnectAll();
+  }
   _n = 0;
   _adcPoll = false;
   char* s1 = nullptr;
@@ -655,6 +744,15 @@ void Diag::adcStep() {
   _o.line(j.c_str());
 }
 
+void Diag::vbatStep() {
+  uint32_t now = _c.ms();
+  if (_vbatT && now - _vbatT < VBAT_PERIOD) return;
+  _vbatT = now ? now : 1;
+  Json j(_jb, sizeof _jb);
+  j.begin().str("t", "vbat").num("mv", _vbat->readMv()).unum("ms", now).end();
+  _o.line(j.c_str());
+}
+
 void Diag::pollStep() {
   if (!connected()) {
     uint32_t now = _c.ms();
@@ -701,6 +799,10 @@ bool Diag::service() {
     scanStep();
   } else if (_mode == MD_INFO) {
     infoStep();
+  } else if (_mode == MD_MODS) {
+    modsStep();
+  } else if (_mode == MD_VCAP) {
+    vcapStep();
   } else if (_main) {
     if (_main->connected()) {
       _main->idle();
@@ -709,9 +811,12 @@ bool Diag::service() {
       disconnectAll();
     }
   }
-  if (_cfg.adc || (_adcPoll && _mode == MD_POLL)) adcStep();
-  if (_mode != MD_IDLE && _c.ms() - _statT >= STAT_PERIOD) emitStat();
-  return _reqs != r0;
+  if (_mode != MD_VCAP) {
+    if (_cfg.adc || (_adcPoll && _mode == MD_POLL)) adcStep();
+    if (_cfg.vbat && _vbat) vbatStep();
+  }
+  if ((_mode == MD_POLL || _mode == MD_SCAN || _mode == MD_INFO) && _c.ms() - _statT >= STAT_PERIOD) emitStat();
+  return _reqs != r0 || _mode == MD_VCAP;  // in captura: fara pauze in bucla principala
 }
 
 // ------------------------------------------------------------------ scanare identificatori
@@ -799,6 +904,262 @@ void Diag::scanStep() {
   _scanCur++;
 }
 
+// ------------------------------------------------------------------ restul motocicletei: module, baterie
+
+// MODSCAN [F|S] [de la] [pana la]: cauta modulele care raspund pe linia K (calculator motor, ABS, bord...).
+//   F = fast init (implicit, adresele 01..EF, ~0,55 s pe adresa), S = init la 5 baud (~2,8 s pe adresa,
+//   doar pe un interval scurt). 33 (adresa functionala OBD) se sare. Fiecare modul gasit e inchis imediat cu
+//   StopCommunication. Sesiunea curenta se inchide inainte; la final legatura ramane inchisa: aplicatia se
+//   conecteaza apoi la un modul gasit (CONNECT @xx) sau inapoi la calculatorul de motor (CONNECT).
+void Diag::cmdModScan(char* a) {
+  char* sv = nullptr;
+  char* t = strtok_r(a, " ", &sv);
+  bool slow = false;
+  if (t && !t[1] && strchr("FfSs", t[0])) {
+    slow = t[0] == 'S' || t[0] == 's';
+    t = strtok_r(nullptr, " ", &sv);
+  }
+  uint16_t from = 0x01, to = 0xEF;
+  char* t2 = t ? strtok_r(nullptr, " ", &sv) : nullptr;
+  if ((t && (!parseHex16(t, &from) || from < 0x01 || from > 0xEF)) ||
+      (t2 && (!parseHex16(t2, &to) || to < 0x01 || to > 0xEF))) {
+    emitErr("modscan", "interval invalid (ex: MODSCAN F 01 EF; adrese 01..EF)");
+    return;
+  }
+  if (t && !t2) to = from;  // o singura adresa
+  if (to < from) {
+    uint16_t x = to;
+    to = from;
+    from = x;
+  }
+  IDiagTransport* tr = modsTransport();
+  leaveTask();
+  _mode = MD_IDLE;
+  disconnectAll();
+  _modAddr = 0;
+  if (!tr) {
+    log('e', "Firmware fara linie K");
+    finishMods(true, "fara linie K");
+    return;
+  }
+  if (!_demo && !_l.k->checkLine(*this)) {
+    finishMods(true, "cablaj / alimentare L9637D");
+    return;
+  }
+  _msFrom = from;
+  _msTo = to;
+  _msCur = from;
+  _msFound = 0;
+  _msSlow = slow;
+  int n = 0;
+  for (uint16_t x = from; x <= to; x++) n += x != 0x33;
+  char f[3], tt[3];
+  hex2((uint8_t)from, f);
+  hex2((uint8_t)to, tt);
+  _mode = MD_MODS;
+  emitSt("modscan");
+  Json j(_jb, sizeof _jb);
+  j.begin().str("t", "mods").str("from", f).str("to", tt).str("init", slow ? "5baud" : "fast").num("n", n);
+  j.boolean("demo", _demo).end();
+  _o.line(j.c_str());
+}
+
+void Diag::modsStep() {
+  IDiagTransport* tr = modsTransport();
+  if (!tr) {
+    finishMods(true, "fara linie K");
+    return;
+  }
+  if (_msCur == 0x33) {  // adresa functionala OBD: nu e un modul anume
+    if (_msCur >= _msTo) {
+      finishMods(false, nullptr);
+      return;
+    }
+    _msCur++;
+  }
+  uint8_t a = (uint8_t)_msCur;
+  char h[3];
+  hex2(a, h);
+  {
+    ModuleInfo mi;
+    memset(&mi, 0, sizeof mi);
+    int r = tr->probeAddr(a, _msSlow, &mi);
+    if (r < 0) {
+      if (r == TR_ECHO) log('e', "Ecou gresit pe linia K in timpul scanarii: verifica legaturile L9637D");
+      finishMods(true, r == TR_ECHO ? "ecou gresit pe linia K (cablaj)" : trText(r));
+      return;
+    }
+    if (r > 0) {
+      _msFound++;
+      uint8_t kb[2] = {mi.kb1, mi.kb2};
+      Json j(_jb, sizeof _jb);
+      j.begin().str("t", "mod").str("a", h);
+      if (mi.src) {
+        char sr[3];
+        hex2(mi.src, sr);
+        j.str("src", sr);
+      }
+      j.hex("kb", kb, (mi.kb1 || mi.kb2) ? 2 : 0).boolean("kwp", mi.kwp).str("init", mi.slow ? "5baud" : "fast");
+      if (mi.nrc) {
+        char nr[3];
+        hex2(mi.nrc, nr);
+        j.str("nrc", nr);
+      }
+      j.end();
+      _o.line(j.c_str());
+    }
+  }
+  {
+    Json j(_jb, sizeof _jb);
+    j.begin().str("t", "modp").str("a", h).num("found", _msFound).end();
+    _o.line(j.c_str());
+  }
+  if (_msCur >= _msTo) {
+    finishMods(false, nullptr);
+    return;
+  }
+  _msCur++;
+}
+
+void Diag::finishMods(bool abort, const char* err) {
+  Json j(_jb, sizeof _jb);
+  j.begin().str("t", "modd").num("n", _msFound).boolean("abort", abort);
+  if (err) j.str("err", err);
+  j.end();
+  _o.line(j.c_str());
+  _mode = MD_IDLE;
+  _prevMode = MD_IDLE;
+  emitSt(connected() ? "connected" : "idle");
+}
+
+// VCAP [ms]: captura rapida a tensiunii bateriei (implicit 6000 ms, 1000..10000) pentru testul de pornire.
+// VCAP STOP: renunta la captura in curs (STOP ar opri si citirea live).
+// Raspunsul: medie, minim / maxim ale mediilor pe 20 ms (minimul = tensiunea cea mai mica sustinuta la
+// demaror), tensiunea din primele 250 ms (v0) si din ultimele 500 ms (v1), anvelopa min/max pe 100 ms.
+// Valorile sunt mV pe pinul ADC: aplicatia le inmulteste cu raportul divizorului (si calibrarea).
+// Cererile catre ECU se opresc pe durata capturii, apoi modul anterior (citire live / repaus) continua.
+void Diag::cmdVcap(char* a) {
+  if (toupper((unsigned char)a[0]) == 'S') {  // VCAP STOP: opreste doar captura (citirea live continua)
+    if (_mode == MD_VCAP) finishVcap(true);
+    return;
+  }
+  if (!_vbat) {
+    emitErr("vcap", "firmware fara intrare pentru tensiunea bateriei");
+    return;
+  }
+  long ms = a[0] ? strtol(a, nullptr, 10) : (long)VCAP_DEF;
+  if (ms < (long)VCAP_MIN) ms = VCAP_MIN;
+  if (ms > (long)VCAP_MAX) ms = VCAP_MAX;
+  leaveTask();
+  Mode prev = _mode == MD_POLL ? MD_POLL : MD_IDLE;
+  memset(&_vc, 0, sizeof _vc);
+  _vc.start = _c.ms();
+  _vc.dur = (uint32_t)ms;
+  _vc.blk = -1;
+  _vc.mn = 0x7FFFFFFF;
+  _vc.mx = -1;
+  _vc.prev = prev;
+  _mode = MD_VCAP;
+  emitSt("vcap");
+  Json j(_jb, sizeof _jb);
+  j.begin().str("t", "vcap").str("s", "start").unum("ms", _vc.dur).end();
+  _o.line(j.c_str());
+}
+
+void Diag::vcapStep() {
+  uint32_t t0 = _c.ms();
+  for (;;) {
+    uint32_t el = _c.ms() - _vc.start;
+    if (el >= _vc.dur) {
+      finishVcap(false);
+      return;
+    }
+    if (_c.ms() - t0 >= 40) return;  // inapoi in bucla principala: comenzile (ex. STOP) raman ascultate
+    if (el >= _vc.nextAt) {
+      vcapSample(el, _vbat->readMv());
+      _vc.nextAt = el + VCAP_PERIOD;
+    } else {
+      _c.delayMs(1);
+    }
+  }
+}
+
+void Diag::vcapSample(uint32_t el, int mv) {
+  if (mv < 0) mv = 0;
+  int32_t b = (int32_t)(el / VCAP_BLOCK);
+  if (b != _vc.blk) {
+    vcapBlock();
+    _vc.blk = b;
+  }
+  _vc.bSum += (uint32_t)mv;
+  _vc.bN++;
+  _vc.n++;
+  _vc.sum += (uint32_t)mv;
+  if (el < 250) {
+    _vc.s0Sum += (uint32_t)mv;
+    _vc.s0N++;
+  }
+  if (el + 500 >= _vc.dur) {
+    _vc.s1Sum += (uint32_t)mv;
+    _vc.s1N++;
+  }
+}
+
+// Incheie blocul de 20 ms in curs: media lui intra in minim / maxim si in anvelopa.
+void Diag::vcapBlock() {
+  if (!_vc.bN || _vc.blk < 0) return;
+  int avg = (int)(_vc.bSum / _vc.bN);
+  uint32_t t = (uint32_t)_vc.blk * VCAP_BLOCK;
+  if (avg < _vc.mn) {
+    _vc.mn = avg;
+    _vc.tMin = t;
+  }
+  if (avg > _vc.mx) {
+    _vc.mx = avg;
+    _vc.tMax = t;
+  }
+  int k = (int)(t / VCAP_BUCKET);
+  if (k < VCAP_BUCKETS) {
+    for (int i = _vc.envN; i <= k; i++) {
+      _vc.envMin[i] = 0xFFFF;
+      _vc.envMax[i] = 0;
+    }
+    if (k + 1 > _vc.envN) _vc.envN = (uint8_t)(k + 1);
+    if (avg < _vc.envMin[k]) _vc.envMin[k] = (uint16_t)avg;
+    if (avg > _vc.envMax[k]) _vc.envMax[k] = (uint16_t)avg;
+  }
+  _vc.bSum = 0;
+  _vc.bN = 0;
+}
+
+void Diag::finishVcap(bool abort) {
+  vcapBlock();
+  uint32_t el = _c.ms() - _vc.start;
+  Json j(_jb, sizeof _jb);
+  j.begin().str("t", "vcap").str("s", abort ? "abort" : "done").unum("ms", el < _vc.dur ? el : _vc.dur);
+  j.unum("n", _vc.n);
+  if (_vc.n) {
+    j.num("avg", (long)(_vc.sum / _vc.n)).num("min", _vc.mn).unum("tmin", _vc.tMin);
+    j.num("max", _vc.mx).unum("tmax", _vc.tMax);
+    if (_vc.s0N) j.num("v0", (long)(_vc.s0Sum / _vc.s0N));
+    if (_vc.s1N && !abort) j.num("v1", (long)(_vc.s1Sum / _vc.s1N));
+    j.arrOpen("env");
+    char t[24];
+    for (int i = 0; i < _vc.envN; i++) {
+      if (_vc.envMin[i] == 0xFFFF)
+        snprintf(t, sizeof t, "%snull", i ? "," : "");
+      else
+        snprintf(t, sizeof t, "%s[%u,%u]", i ? "," : "", (unsigned)_vc.envMin[i], (unsigned)_vc.envMax[i]);
+      j.raw(t);
+    }
+    j.arrClose();
+  }
+  j.end();
+  _o.line(j.c_str());
+  _mode = _vc.prev;
+  emitSt(_mode == MD_POLL ? "polling" : (connected() ? "connected" : "idle"));
+}
+
 // ------------------------------------------------------------------ identificare
 
 void Diag::cmdInfo() {
@@ -831,7 +1192,9 @@ void Diag::infoStep() {
     char o[3];
     hex2(opt, o);
     Json j(_jb, sizeof _jb);
-    j.begin().str("t", "info").str("k", "1a").str("o", o).hex("d", _rsp + 2, r - 2).end();
+    j.begin().str("t", "info").str("k", "1a").str("o", o).hex("d", _rsp + 2, r - 2);
+    tagMod(j);
+    j.end();
     _o.line(j.c_str());
   } else if (r == TR_TIMEOUT) {
     if (!_main->alive()) _infoIdx = INFO_COUNT;  // ECU-ul nu mai raspunde deloc: ne oprim
@@ -851,11 +1214,23 @@ void Diag::finishInfo() {
     j.str("hdr", k->headerNoAddr() ? "noaddr" : "addr").str("len", k->headerLenByte() ? "byte" : "fmt");
     j.num("p3", k->p3()).num("p4", k->p4()).unum("bd", k->baud()).num("sess", _sessOk);
     j.boolean("kwp", kwp());
+    tagMod(j);
+    j.end();
+    _o.line(j.c_str());
+  } else if (_modAddr && _main && _main->connected()) {  // simulator: aceleasi campuri, fara linie K
+    char e[3];
+    hex2(_main->target() ? _main->target() : _modAddr, e);
+    Json j(_jb, sizeof _jb);
+    j.begin().str("t", "info").str("k", "kb").str("ecu", e).str("tgt", e).str("init", "sim").num("sess", _sessOk);
+    j.boolean("kwp", kwp());
+    tagMod(j);
     j.end();
     _o.line(j.c_str());
   }
-  emitObdSup();
-  if (_obdOk) readVin();
+  if (!_modAddr) {
+    emitObdSup();
+    if (_obdOk) readVin();
+  }
   leaveTask();  // trimite "infod"
 }
 
@@ -987,11 +1362,12 @@ void odtcCb(void* ctx, const uint8_t* p, int len) {
 }  // namespace
 
 void Diag::readKwpDtc() {
+  int8_t& mem = dtcMem();
   int order[DTC_COUNT];
   int no = 0;
-  if (_dtcM >= 0) order[no++] = _dtcM;
+  if (mem >= 0) order[no++] = mem;
   for (int i = 0; i < DTC_COUNT; i++)
-    if (i != _dtcM) order[no++] = i;
+    if (i != mem) order[no++] = i;
   int lastNrc = -1, lastErr = TR_TIMEOUT;
   for (int k = 0; k < no; k++) {
     const DtcMethod& m = DTC_M[order[k]];
@@ -1001,7 +1377,7 @@ void Diag::readKwpDtc() {
     ctx.nrc = -1;
     int r = rqMulti(m.q, m.n, kdtcCb, &ctx, T_DTC);
     if (ctx.pos) {
-      _dtcM = (int8_t)order[k];
+      mem = (int8_t)order[k];
       char qh[9];
       toHex(m.q, m.n, qh);
       Json j(_jb, sizeof _jb);
@@ -1017,7 +1393,9 @@ void Diag::readKwpDtc() {
         }
         j.elemObjClose();
       }
-      j.arrClose().hex("r", ctx.raw, ctx.rawN).end();
+      j.arrClose().hex("r", ctx.raw, ctx.rawN);
+      tagMod(j);
+      j.end();
       _o.line(j.c_str());
       return;
     }
@@ -1039,6 +1417,7 @@ void Diag::readKwpDtc() {
   } else {
     j.str("err", trText(lastErr));
   }
+  tagMod(j);
   j.end();
   _o.line(j.c_str());
 }
@@ -1072,8 +1451,9 @@ void Diag::readObdDtc(uint8_t mode) {
 }
 
 void Diag::cmdDtc() {
+  if (_mode == MD_MODS || _mode == MD_VCAP) leaveTask();
   if (!ensureConn()) {
-    emitSimple("dtcd");
+    emitDone("dtcd");
     return;
   }
   if (kwp()) readKwpDtc();
@@ -1082,25 +1462,28 @@ void Diag::cmdDtc() {
     readObdDtc(0x07);
   } else if (!kwp()) {
     Json j(_jb, sizeof _jb);
-    j.begin().str("t", "dtc").str("src", "obd").num("mode", 3).str("err", "obd indisponibil").end();
+    j.begin().str("t", "dtc").str("src", "obd").num("mode", 3).str("err", "obd indisponibil");
+    tagMod(j);
+    j.end();
     _o.line(j.c_str());
   }
-  emitSimple("dtcd");
+  emitDone("dtcd");
 }
 
 void Diag::clearKwp() {
   int order[CLR_COUNT];
   int no = 0;
-  if (_clrM >= 0) order[no++] = _clrM;
+  int8_t& mem = clrMem();
+  if (mem >= 0) order[no++] = mem;
   for (int i = 0; i < CLR_COUNT; i++)
-    if (i != _clrM) order[no++] = i;
+    if (i != mem) order[no++] = i;
   int r = TR_TIMEOUT;
   const uint8_t* q = CLR_M[order[0]];
   for (int k = 0; k < no; k++) {
     q = CLR_M[order[k]];
     r = rq(q, 3, T_LONG);
     if (r >= 1 && _rsp[0] == 0x54) {
-      _clrM = (int8_t)order[k];
+      mem = (int8_t)order[k];
       break;
     }
     if (r >= 3 && _rsp[0] == 0x7F && nrcUnsupported(_rsp[2])) continue;
@@ -1118,6 +1501,7 @@ void Diag::clearKwp() {
   } else if (r < 0) {
     j.str("err", trText(r));
   }
+  tagMod(j);
   j.end();
   _o.line(j.c_str());
 }
@@ -1140,8 +1524,9 @@ void Diag::clearObd() {
 
 // Sterge erorile (KWP2000 si/sau OBD), apoi le citeste din nou: ce ramane e defect prezent acum.
 void Diag::cmdClear() {
+  if (_mode == MD_MODS || _mode == MD_VCAP) leaveTask();
   if (!ensureConn()) {
-    emitSimple("dtcd");
+    emitDone("dtcd");
     return;
   }
   if (kwp()) clearKwp();
@@ -1187,6 +1572,7 @@ void Diag::cmdRaw(char* a, bool expert) {
     emitErr("raw", "serviciu blocat ca masura de siguranta (scriere / rutina / test actuator / reset); RAW! il permite");
     return;
   }
+  if (_mode == MD_MODS || _mode == MD_VCAP) leaveTask();
   if (!ensureConn()) return;
   int r = rq(q, n, T_LONG);
   Json j(_jb, sizeof _jb);
@@ -1195,6 +1581,7 @@ void Diag::cmdRaw(char* a, bool expert) {
     j.hex("r", _rsp, r);
   else
     j.str("e", trText(r));
+  tagMod(j);
   j.unum("ms", _rqT).end();
   _o.line(j.c_str());
 }

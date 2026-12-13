@@ -5,6 +5,7 @@
 //   L9637D pin 1 RX  -> GPIO16      pin 5 GND -> GND (masa scuterului)
 //   L9637D pin 3 VCC <- 3.3V        pin 6 K   -> linia K din mufa de diagnoza (+ 510R catre pin 7 VS)
 //   L9637D pin 4 TX  <- GPIO17      pin 7 VS  <- +12V prin dioda 1N4007 (+100nF la masa)
+//   Optional: tensiunea bateriei pe GPIO35 (100k spre +12V, 10k + 100nF spre masa), NTC ulei pe GPIO34.
 //
 // Biblioteci: placa "esp32" de la Espressif (3.x) si NimBLE-Arduino (2.x).
 // Placa in Arduino IDE: "ESP32 Dev Module". Comunicare: Bluetooth LE (aplicatia web) sau USB serial 115200.
@@ -24,6 +25,7 @@ static EcuSim g_sim(g_clk);
 static SimTransport g_simT(g_sim, g_clk, 30);
 static NvsStore g_nvs;
 static EspAdc g_adc(ADC_PIN);
+static EspAdc g_vbat(VBAT_PIN);
 static Config g_cfg;
 static QueueHandle_t g_cmdq = nullptr;
 
@@ -80,7 +82,8 @@ void setup() {
 #if STATUS_LED_PIN >= 0
   pinMode(STATUS_LED_PIN, OUTPUT);
 #endif
-  analogSetPinAttenuation(ADC_PIN, ADC_11db);  // domeniu ~0..3.1 V
+  analogSetPinAttenuation(ADC_PIN, ADC_11db);   // domeniu ~0..3.1 V
+  analogSetPinAttenuation(VBAT_PIN, ADC_11db);  // divizor 1:11 -> 12 V ~ 1,1 V pe pin
   g_uart.end();  // TX in repaus (HIGH) cat timp nu comunicam
   g_nvs.load(g_cfg);
 
@@ -89,11 +92,12 @@ void setup() {
   links.sim = &g_simT;
   links.simctl = &g_sim;
   g_diag = new Diag(g_clk, g_out, links, g_cfg, &g_nvs, &g_adc);
+  g_diag->setVbat(&g_vbat);
 
   g_cmdq = xQueueCreate(6, sizeof(ble::Line));
   ble::begin(DEVICE_NAME, g_cmdq);
   Serial.println("{\"t\":\"log\",\"l\":\"i\",\"m\":\"PiaggioMIU " FW_VERSION
-                 " pornit. Comenzi: HELLO, CONNECT, POLL ..., DTC, CLEAR, INFO, SCAN\"}");
+                 " pornit. Comenzi: HELLO, CONNECT [@xx], POLL ..., DTC, CLEAR, INFO, SCAN, MODSCAN, VCAP\"}");
 }
 
 void loop() {

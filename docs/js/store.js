@@ -1,6 +1,6 @@
 // Setari si profiluri MIU (localStorage), inregistrari (IndexedDB). Cheile si baza de date au prefixul
 // propriu (pmiu), pentru ca alte aplicatii publicate pe acelasi domeniu (utilizator.github.io) le vad.
-import { ADC_DEFAULTS } from './sensors.js';
+import { ADC_DEFAULTS, VBAT_DEFAULTS } from './sensors.js';
 import { BUILTIN, validateProfile } from './profiles.js';
 
 const KEY = 'pmiu.settings.v1';
@@ -9,6 +9,7 @@ const PROF_KEY = 'pmiu.profiles.v1';
 export const DEFAULTS = {
   theme: 'light',
   adc: { ...ADC_DEFAULTS },
+  vbat: { ...VBAT_DEFAULTS }, // divizorul de pe GPIO35 (tensiunea bateriei), optional
   profileId: 'auto', // 'auto' = dupa identificarea ECU-ului
   lastProfileId: null,
   autoPoll: true,
@@ -45,6 +46,7 @@ export function loadSettings() {
     ...structuredClone(DEFAULTS),
     ...v,
     adc: { ...DEFAULTS.adc, ...(v.adc || {}) },
+    vbat: { ...DEFAULTS.vbat, ...(v.vbat || {}) },
     vehicle: { ...DEFAULTS.vehicle, ...(v.vehicle || {}) },
     pins: Array.isArray(v.pins) ? v.pins : [],
   };

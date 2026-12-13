@@ -3,6 +3,7 @@
 //   o    = PID OBD mod 01 (doar daca ECU-ul raspunde la OBD; k = factor de conversie)
 //   calc = calculata din alte marimi
 //   adc  = senzor propriu pe intrarea analogica a ESP32 (ex. NTC pentru uleiul motorului)
+//   vbat = tensiunea bateriei masurata de interfata (divizor pe GPIO35)
 // Un MIU calculeaza benzina din pozitia clapetei si turatie (plus presiunea din admisie, unde exista senzor): nu are turbo si nici
 // debitmetru (MAF); marimile echivalente utile sunt clapeta, timpul de injectie si sonda lambda.
 
@@ -31,7 +32,8 @@ export const METRICS = {
   engV: { name: 'Senzor temperatură motor — tensiune', short: 'NTC motor', unit: 'mV', dec: 0, min: 0, max: 5000, group: 'temp', icon: 'bolt', src: [{ p: 'engV' }] },
   iatV: { name: 'Senzor temperatură aer — tensiune', short: 'NTC aer', unit: 'mV', dec: 0, min: 0, max: 5000, group: 'temp', icon: 'bolt', src: [{ p: 'iatV' }] },
 
-  batt: { name: 'Tensiune baterie', short: 'Baterie', unit: 'V', dec: 1, min: 10, max: 15.5, group: 'diverse', icon: 'battery', src: [{ p: 'batt' }, { o: 0x42 }] },
+  batt: { name: 'Tensiune baterie', short: 'Baterie', unit: 'V', dec: 1, min: 10, max: 15.5, group: 'diverse', icon: 'battery', src: [{ p: 'batt' }, { o: 0x42 }, { vbat: true }] },
+  vbat: { name: 'Tensiune baterie — măsurată de interfață (GPIO35)', short: 'Baterie (interfață)', unit: 'V', dec: 2, min: 8, max: 16, group: 'diverse', icon: 'battery', src: [{ vbat: true }] },
   baro: { name: 'Presiune atmosferică', short: 'Atmosferică', unit: 'mbar', dec: 0, min: 700, max: 1100, group: 'diverse', icon: 'mountain', src: [{ p: 'baro' }, { o: 0x33, k: 10 }] },
   hours: { name: 'Ore de funcționare motor', short: 'Ore motor', unit: 'h', dec: 1, min: 0, max: 20000, group: 'diverse', icon: 'clock', src: [{ p: 'hours' }] },
   starts: { name: 'Număr de porniri', short: 'Porniri', unit: '', dec: 0, min: 0, max: 65535, group: 'diverse', icon: 'key', src: [{ p: 'starts' }] },
@@ -75,6 +77,7 @@ export function sourceIndex() {
       if (s.o !== undefined) add(`o:${s.o}`, key);
       if (s.calc) add('calc', key);
       if (s.adc || s.adcRaw) add('adc', key);
+      if (s.vbat) add('vbat', key);
     }
   }
   return idx;
@@ -85,6 +88,7 @@ export function srcLabel(s) {
   if (s.p) return 'MIU';
   if (s.o !== undefined) return 'OBD';
   if (s.adc || s.adcRaw) return 'ADC';
+  if (s.vbat) return 'ESP32';
   return 'calc';
 }
 

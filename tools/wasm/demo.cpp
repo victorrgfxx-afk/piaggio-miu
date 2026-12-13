@@ -73,11 +73,22 @@ class SimAdc : public IAdc {
   EcuSim& _s;
 };
 
+// Tensiunea bateriei simulata, cablata ca in documentatie: divizor 100 kOhm / 10 kOhm (raport 11) pe GPIO35.
+class SimVbat : public IAdc {
+ public:
+  explicit SimVbat(EcuSim& s) : _s(s) {}
+  int readMv() override { return (int)(_s.state().batt * 1000.0f / 11.0f + 0.5f); }
+
+ private:
+  EcuSim& _s;
+};
+
 alignas(16) unsigned char s_clk[sizeof(WClock)];
 alignas(16) unsigned char s_out[sizeof(BufOut)];
 alignas(16) unsigned char s_sim[sizeof(EcuSim)];
 alignas(16) unsigned char s_simT[sizeof(SimTransport)];
 alignas(16) unsigned char s_adc[sizeof(SimAdc)];
+alignas(16) unsigned char s_vbat[sizeof(SimVbat)];
 alignas(16) unsigned char s_cfg[sizeof(Config)];
 alignas(16) unsigned char s_diag[sizeof(Diag)];
 
@@ -97,12 +108,15 @@ WASM_EXPORT(pd_init) int pd_init() {
   g_sim = new (s_sim) EcuSim(*g_clk);
   SimTransport* t = new (s_simT) SimTransport(*g_sim, *g_clk, 30);
   SimAdc* adc = new (s_adc) SimAdc(*g_sim);
+  SimVbat* vb = new (s_vbat) SimVbat(*g_sim);
   Config* cfg = new (s_cfg) Config();
-  cfg->adc = 1;  // in demo "senzorul extern de ulei" e mereu montat
+  cfg->adc = 1;    // in demo "senzorul extern de ulei" e mereu montat
+  cfg->vbat = 1;   // si divizorul pentru tensiunea bateriei (GPIO35)
   Links l;
   l.sim = t;
   l.simctl = g_sim;
   g_diag = new (s_diag) Diag(*g_clk, *g_out, l, *cfg, nullptr, adc);
+  g_diag->setVbat(vb);
   return 1;
 }
 

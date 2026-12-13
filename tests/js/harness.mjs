@@ -72,5 +72,5 @@ export async function startMiu({ settings = {}, storage = memStorage(), connect 
     session.hello(true);
     run(200);
   }
-  return { core, model, session, profiles, settings: st, storage, lines, sent, send, run, until, now: () => t };
+  return { core, model, session, profiles, settings: st, storage, lines, sent, send, run, until, schedule, cancel, now: () => t };
 }

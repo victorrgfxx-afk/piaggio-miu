@@ -612,3 +612,40 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; }
   .gauge-stage { padding-top: 54px; }
   .kpi-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* ---------------------------------------------------------------- pagina Motocicleta */
+.mod { padding: 14px 0; border-bottom: 1px solid var(--line-soft); }
+.mod:last-child { border-bottom: 0; }
+.mod-h { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; }
+.mod-h .dtc-t { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.mod-h .chip { height: 22px; padding: 0 9px; font-size: 11px; }
+.mod-a { font-family: var(--mono); font-weight: 600; font-size: 13.5px; padding: 6px 10px; border-radius: 10px; background: var(--line-soft); }
+.mod-a.eng { background: var(--ink-1); color: var(--card-a); }
+.mod-dtc { margin-top: 6px; padding-left: 14px; border-left: 2px solid var(--line-soft); }
+.mod-dtc .dtc { padding: 10px 0; }
+.vnow { font-size: 26px; font-weight: 400; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.estep-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.estep-h b { color: var(--ink-1); font-weight: 600; }
+.estep-v { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; font-weight: 650; color: var(--ink-1); }
+.estep-v .chip { height: 22px; padding: 0 9px; font-size: 11px; }
+.step .seg button { height: 26px; font-size: 12px; }
+.vchart { display: block; width: 100%; height: 96px; margin-top: 10px; border-radius: var(--r-sm); background: var(--card-a); }
+.vchart .band { fill: color-mix(in srgb, var(--ink-1) 20%, transparent); stroke: var(--ink-1); stroke-width: 1.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.vchart .thr { stroke: var(--bad); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.vchart .mk { stroke: var(--ink-3); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.vchart-l { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ink-3); margin-top: 4px; }
+.report { font-family: var(--mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; background: var(--line-soft); border-radius: var(--r-sm); padding: 14px 16px; max-height: 460px; overflow: auto; margin: 14px 0 0; }
+.adv > summary { cursor: pointer; font-size: 12.5px; font-weight: 550; color: var(--ink-3); width: max-content; max-width: 100%; }
+.adv > summary:hover { color: var(--ink-1); }
+.srcs { margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-3); display: grid; gap: 4px; }
+.kpi-row a.kpi:hover { box-shadow: inset 0 0 0 1px var(--line); }
+.warnbox > svg { display: inline-block; vertical-align: -2px; margin-right: 2px; }
+@media (max-width: 520px) {
+  .mod-h { grid-template-columns: auto minmax(0, 1fr); }
+  .mod-h > .btns { grid-column: 1 / -1; }
+  .kpi { padding: 8px 10px; }
+  .kpi b { font-size: 16px; }
+}
+@media print {
+  .report { max-height: none; overflow: visible; }
+}

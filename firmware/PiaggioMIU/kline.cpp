@@ -54,6 +54,8 @@ KLine::KLine(IByteLink& link, IClock& clk)
       _noAddr(false),
       _lenByte(false),
       _initDone(false),
+      _answered(false),
+      _initNrc(0),
       _fr(KF_ISO),
       _target(0x10),
       _ecu(0),
@@ -110,10 +112,7 @@ int KLine::lineTest() {
   return lv == 0 ? LT_OK : LT_NO_LOOP;
 }
 
-bool KLine::connect(ILog& log) {
-  _log = &log;
-  disconnect();
-  _lastErr = 0;
+bool KLine::checkLine(ILog& log) {
   int lt = lineTest();
   if (lt == LT_STUCK_LOW) {
     log.log('e',
@@ -129,6 +128,14 @@ bool KLine::connect(ILog& log) {
     _lastErr = TR_ECHO;
     return false;
   }
+  return true;
+}
+
+bool KLine::connect(ILog& log) {
+  _log = &log;
+  disconnect();
+  _lastErr = 0;
+  if (!checkLine(log)) return false;
   int order[16];
   int n = 0;
   if (_forced >= 0 && _forced < K_PROFILE_COUNT) {
@@ -153,9 +160,18 @@ bool KLine::connect(ILog& log) {
       initOk[k] = _initDone;
     }
   }
-  log.log('w',
-          "ECU MIU nu raspunde pe linia K. Contact pus (cheia pe ON)? Firul K la pinul corect al mufei de "
-          "diagnoza? Masa comuna? Vezi Ajutor > Depanare.");
+  if (_tgtOv) {
+    char m[160];
+    snprintf(m, sizeof m,
+             "Niciun raspuns la adresa 0x%02X pe linia K (nici fast init, nici init la 5 baud). Contact pus? "
+             "Modulul e legat la aceeasi linie K?",
+             (unsigned)_tgtOv);
+    log.log('w', m);
+  } else {
+    log.log('w',
+            "ECU MIU nu raspunde pe linia K. Contact pus (cheia pe ON)? Firul K la pinul corect al mufei de "
+            "diagnoza? Masa comuna? Vezi Ajutor > Depanare.");
+  }
   return false;
 }
 
@@ -197,7 +213,11 @@ bool KLine::connectProfile(int idx, ILog& log) {
   _fails = 0;
   _idleFails = 0;
   if (probe()) {
-    snprintf(_name, sizeof _name, "K-line %s", _p->name);
+    if (_target != _p->target)
+      snprintf(_name, sizeof _name, "K-line KWP2000 %s @0x%02X", _p->init == KI_FAST ? "fast-init" : "5-baud",
+               (unsigned)_target);
+    else
+      snprintf(_name, sizeof _name, "K-line %s", _p->name);
     snprintf(m, sizeof m, "Conectat: %s, octeti cheie %02X %02X, ECU 0x%02X%s", _p->name, (unsigned)_kb1,
              (unsigned)_kb2, (unsigned)(_ecu ? _ecu : _target), _noAddr ? ", antet fara adrese" : "");
     log.log('i', m);
@@ -247,6 +267,54 @@ bool KLine::alive() {
   return exec(_aliveQ, _aliveN, _rx, sizeof _rx, PROBE_TIMEOUT, nullptr, nullptr) > 0;
 }
 
+// Scanarea modulelor: StartCommunication la o adresa (fast init cu asteptare scurta sau init la 5 baud).
+// Un modul care raspunde e inchis imediat cu StopCommunication (0x82), ca sa nu ramana in sesiune cat
+// sondam urmatoarea adresa. Un raspuns la 5 baud cu octeti cheie non-KWP2000 conteaza tot ca modul gasit.
+int KLine::probeAddr(uint8_t addr, bool slow, ModuleInfo* out) {
+  if (_connected || _active) disconnect();
+  _connected = false;
+  _initDone = false;
+  _fr = KF_ISO;
+  _noAddr = false;
+  _lenByte = false;
+  _target = addr;
+  _ecu = 0;
+  _kb1 = _kb2 = 0;
+  _lastErr = 0;
+  _p3 = _p3cfg ? _p3cfg : 55;
+  _p4 = _p4cfg;
+  _l.end();
+  _active = false;
+  _l.setTx(true);
+  bool ok = slow ? slowInit() : fastInit(SCAN_WAIT);
+  if (_lastErr == TR_ECHO) {
+    _l.end();
+    return TR_ECHO;
+  }
+  if (!ok && !_answered) {
+    _l.end();
+    return 0;
+  }
+  if (out) {
+    out->addr = addr;
+    out->src = _ecu;
+    out->kb1 = _kb1;
+    out->kb2 = _kb2;
+    out->kwp = ok && _kb2 == 0x8F;
+    out->slow = slow;
+    out->nrc = _initNrc;
+  }
+  if (ok && _fr != KF_ISO9141) {
+    applyKeyBytes();
+    _active = true;
+    uint8_t q = 0x82;
+    transact(&q, 1, _rx, sizeof _rx, 150, nullptr, nullptr);
+  }
+  _active = false;
+  _l.end();
+  return 1;
+}
+
 void KLine::disconnect() {
   if (_active && _connected && _fr != KF_ISO9141) {
     uint8_t q = 0x82;  // StopCommunication: ECU-ul inchide sesiunea imediat
@@ -270,7 +338,7 @@ void KLine::applyKeyBytes() {
   _lenByte = !al0 && al1;
 }
 
-bool KLine::fastInit() {
+bool KLine::fastInit(uint32_t waitMs) {
   _l.end();
   _active = false;
   _l.setTx(true);
@@ -283,6 +351,8 @@ bool KLine::fastInit() {
   _l.clearInput();
   while (_c.ms() - t < 25) _c.delayUs(250);
   uint8_t sc = 0x81;  // StartCommunication
+  _answered = false;
+  _initNrc = 0;
   int e = sendFrame(&sc, 1);
   if (e < 0) {
     _lastErr = e;
@@ -291,16 +361,21 @@ bool KLine::fastInit() {
   uint32_t t0 = _c.ms();
   for (;;) {
     uint32_t el = _c.ms() - t0;
-    if (el >= 300) break;
-    int r = recvFrame(_rx, sizeof _rx, 300 - el);
+    if (el >= waitMs) break;
+    int r = recvFrame(_rx, sizeof _rx, waitMs - el);
     if (r == TR_TIMEOUT) break;
     _lastRx = _c.ms();
     if (r >= 1 && _rx[0] == 0xC1) {
       _kb1 = r > 1 ? _rx[1] : 0;
       _kb2 = r > 2 ? _rx[2] : 0;
+      _answered = true;
       return true;
     }
-    if (r >= 2 && _rx[0] == 0x7F && _rx[1] == 0x81) break;
+    if (r >= 2 && _rx[0] == 0x7F && _rx[1] == 0x81) {  // modul prezent, dar refuza sesiunea
+      _answered = true;
+      _initNrc = r >= 3 ? _rx[2] : 0;
+      break;
+    }
   }
   _lastRx = _c.ms();
   _lastErr = TR_TIMEOUT;
@@ -323,7 +398,10 @@ bool KLine::slowInit() {
   _l.begin(_baud);
   _l.clearInput();
   _lastTx = _c.ms();
+  _answered = false;
+  _initNrc = 0;
   int s = _l.read(200 + 330);  // bit stop + W1 (max 300 ms)
+  if (s >= 0) _answered = true;  // ceva a raspuns la adresa trimisa (chiar daca nu cu 0x55)
   if (s != 0x55) {
     _lastRx = _c.ms();
     _lastErr = TR_TIMEOUT;
@@ -619,17 +697,28 @@ int KLine::requestMulti(const uint8_t* req, int n, PayloadCb cb, void* ctx, uint
 }
 
 void KLine::idle() {
-  if (!_connected || !_active) return;
-  if (_c.ms() - lastActivity() < 2000) return;
-  // Keep-alive: sesiunea expira dupa P3max = 5 s fara trafic. Trimitem cererea care a primit raspuns la
-  // conectare (TesterPresent, identificare sau OBD 01 00), deci un raspuns lipsa inseamna ECU oprit.
-  int r = transact(_aliveQ, _aliveN, _rx, sizeof _rx, 300, nullptr, nullptr);
-  if (r > 0) {
-    _fails = 0;
-    _idleFails = 0;
-    return;
+  if (!_connected) return;
+  uint32_t quiet = _c.ms() - lastActivity();
+  if (quiet < 2000) return;
+  if (!_active || quiet > 4500) {
+    // Sesiunea s-a inchis sau a expirat in ECU (P3max = 5 s fara trafic, ex. dupa o captura de tensiune
+    // VCAP): o refacem cu aceeasi varianta de protocol, fara cautare.
+    if (reinit()) {
+      _idleFails = 0;
+      return;
+    }
+  } else {
+    // Keep-alive: sesiunea expira dupa P3max = 5 s fara trafic. Trimitem cererea care a primit raspuns la
+    // conectare (TesterPresent, identificare sau OBD 01 00), deci un raspuns lipsa inseamna ECU oprit.
+    int r = transact(_aliveQ, _aliveN, _rx, sizeof _rx, 300, nullptr, nullptr);
+    if (r > 0) {
+      _fails = 0;
+      _idleFails = 0;
+      return;
+    }
+    if (r == TR_ECHO) _idleFails = IDLE_FAILS_TO_DROP;
   }
-  if (r == TR_ECHO || ++_idleFails >= IDLE_FAILS_TO_DROP) {
+  if (++_idleFails >= IDLE_FAILS_TO_DROP) {
     _connected = false;
     _active = false;
     _l.end();

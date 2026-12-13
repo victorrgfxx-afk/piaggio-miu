@@ -34,3 +34,14 @@ export function adcValue(mv, c) {
   }
   return null;
 }
+
+// Tensiunea bateriei pe GPIO35: divizor 100 kOhm (spre +12 V) / 10 kOhm (spre masa), raport 11.
+// cal = corectia fata de un multimetru la bornele bateriei (V multimetru / V aplicatie, de obicei 0,97–1,03).
+export const VBAT_DEFAULTS = { on: false, ratio: 11, cal: 1 };
+
+export function vbatVolts(mv, c = VBAT_DEFAULTS) {
+  if (!Number.isFinite(mv)) return null;
+  const r = c && c.ratio > 0 ? c.ratio : VBAT_DEFAULTS.ratio;
+  const k = c && c.cal > 0 ? c.cal : 1;
+  return (mv * r * k) / 1000;
+}
