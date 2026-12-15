@@ -64,6 +64,8 @@ export class Model extends Emitter {
     this.engineAddr = null; // adresa calculatorului de motor (din sesiunile cu el)
     this.vbat = null; // {mv, ms, at}: tensiunea pe GPIO35 (mV pe pin; V = mV x raport divizor)
     this.vcap = null; // ultima captura rapida (pornirea)
+    this.ktest = null; // ultimul autotest al interfetei (KTEST)
+    this.gps = null; // {kmh, acc, at}: viteza din GPS-ul telefonului (gps.js)
     this.sim = null;
     this.lastMs = 0;
     this.lines = 0;
@@ -96,7 +98,7 @@ export class Model extends Emitter {
     if (typeof m.ms === 'number') this.lastMs = m.ms;
     switch (m.t) {
       case 'hello':
-        this.dev = { fw: m.fw, dev: m.dev, proto: m.proto, demo: !!m.demo, sim: !!m.sim, adc: !!m.adc, mods: !!m.mods, vbat: !!m.vbat };
+        this.dev = { fw: m.fw, dev: m.dev, proto: m.proto, demo: !!m.demo, sim: !!m.sim, adc: !!m.adc, mods: !!m.mods, vbat: !!m.vbat, ktest: !!m.ktest };
         break;
       case 'cfg':
         this.cfg = m;
@@ -238,6 +240,10 @@ export class Model extends Emitter {
       case 'vcap':
         this.vcap = m.s === 'start' ? { running: true, ms: m.ms, at } : { ...m, running: false, at };
         this.emit('vcap', m);
+        break;
+      case 'ktest':
+        this.ktest = { ...m, at, time: Date.now() };
+        this.emit('ktest', this.ktest);
         break;
       case 'log':
       case 'err':
@@ -412,6 +418,10 @@ export class Model extends Emitter {
       if (!this.vbat || at - this.vbat.at > 5000) return null;
       return vbatVolts(this.vbat.mv, this.vbatCal());
     }
+    if (s.gps) {
+      if (!this.gps || at - this.gps.at > 5000) return null;
+      return this.gps.kmh;
+    }
     if (s.adc || s.adcRaw) {
       if (!this.adc || at - this.adc.at > 5000) return null;
       if (s.adcRaw) return this.adc.mv;
@@ -449,6 +459,13 @@ export class Model extends Emitter {
 
   recompute() {
     this._update(new Set(Object.keys(METRICS)), this.now());
+  }
+
+  // Viteza din GPS-ul telefonului (km/h; null = GPS oprit). Nu tine de legatura cu interfata.
+  gpsFix(kmh, acc = null) {
+    const at = this.now();
+    this.gps = kmh === null || !Number.isFinite(kmh) ? null : { kmh, acc, at };
+    if (this.gps) this._update(this.idx.get('gps'), at);
   }
 
   // Marimea curenta (cu marcaj "veche" daca n-a mai venit de mult).

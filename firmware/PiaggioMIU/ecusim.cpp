@@ -37,7 +37,7 @@ static float autoThr(float t) {
 }
 
 EcuSim::EcuSim(IClock& clk)
-    : manual(false), engineOn(true), thrSet(0), tpsFault(false), absFault(false), _c(clk), _last(0), _init(false),
+    : manual(false), engineOn(true), thrSet(0), tpsFault(false), absFault(false), ktFault(0), _c(clk), _last(0), _init(false),
       _cycT(0), _nd(0), _nad(0), _starts(0) {
   reset();
 }
@@ -59,6 +59,7 @@ void EcuSim::reset() {
   thrSet = 0;
   tpsFault = false;
   absFault = false;
+  ktFault = 0;
   _starts = 813;  // 812 porniri anterioare + cea curenta
   // simulatorul porneste cu motorul deja pornit (ca un scuter lasat la ralanti); demarorul (CRANK_S) se
   // simuleaza la urmatoarele porniri (SIM eng=0 -> eng=1, ex. in testul instalatiei electrice)
@@ -158,7 +159,7 @@ void EcuSim::step(float dt) {
   }
   float spT = e.running && e.rpm > 3300 ? (e.rpm - 3300.0f) * 0.021f : 0;
   e.speed += (spT - e.speed) * lagK(dt, spT > e.speed ? 3.0f : 5.0f);
-  if (e.speed < 0.3f) e.speed = 0;
+  if (spT == 0 && e.speed < 0.3f) e.speed = 0;  // oprit (pragul doar la franare: pasii de simulare pot fi de 1 ms)
 
   float engT = e.running ? 88.0f + e.thr * 0.08f : e.amb;
   float tau = e.running ? 160.0f / (1.0f + e.thr / 60.0f) : 900.0f;
@@ -375,6 +376,8 @@ bool EcuSim::control(const char* key, long v) {
     else
       for (int i = 0; i < _nad; i++)
         if (_adtc[i] == 0x5021 && _adst[i] == 0xE0) _adst[i] = 0x20;  // ramane memorat
+  } else if (!strcmp(key, "kt")) {
+    ktFault = v >= 0 && v <= 3 ? (int)v : 0;
   } else if (!strcmp(key, "amb")) {
     _e.amb = clampf((float)v, -20, 45);
   } else if (!strcmp(key, "cold")) {
@@ -395,7 +398,7 @@ void EcuSim::describe(Json& j) {
   update();
   j.num("auto", manual ? 0 : 1).num("eng", _e.running ? 1 : 0).num("thr", (long)u(manual ? thrSet : _e.thr));
   j.num("fault", tpsFault ? 1 : 0).num("amb", (long)(_e.amb < 0 ? _e.amb - 0.5f : _e.amb + 0.5f));
-  j.num("abs", absFault ? 1 : 0).num("crank", _e.cranking ? 1 : 0);
+  j.num("abs", absFault ? 1 : 0).num("crank", _e.cranking ? 1 : 0).num("kt", ktFault);
 }
 
 // Modulul ABS simulat: doar ce are sens pentru diagnoza (identificare, erori, stergere, sesiune).

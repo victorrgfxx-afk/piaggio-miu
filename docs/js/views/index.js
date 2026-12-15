@@ -1,4 +1,5 @@
-// Registrul paginilor: ordinea de aici e ordinea din meniu.
+// Registrul paginilor: ordinea de aici e ordinea din meniu (prima e pagina de start).
+import bord from './bord.js';
 import charts from './charts.js';
 import dashboard from './dashboard.js';
 import dtc from './dtc.js';
@@ -12,4 +13,4 @@ import log from './log.js';
 import moto from './moto.js';
 import settings from './settings.js';
 
-export const VIEWS = [dashboard, live, charts, dtc, moto, learn, info, log, lab, firmware, help, settings];
+export const VIEWS = [bord, dashboard, live, charts, dtc, moto, learn, info, log, lab, firmware, help, settings];

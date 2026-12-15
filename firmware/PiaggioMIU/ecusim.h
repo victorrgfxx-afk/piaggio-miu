@@ -46,6 +46,7 @@ class EcuSim : public ISimControl {
     return _e;
   }
   bool control(const char* key, long value) override;
+  int lineFault() const override { return ktFault; }
   void describe(Json& j) override;
 
   bool manual;    // false = ciclu automat de mers prin oras (60 s)
@@ -53,6 +54,7 @@ class EcuSim : public ISimControl {
   float thrSet;   // comanda manuala, %
   bool tpsFault;  // defect simulat: senzor clapeta in scurt la +5 V (P0120)
   bool absFault;  // defect simulat ABS: senzor de turatie al rotii fata (C1021, prezent)
+  int ktFault;    // defect simulat al interfetei pentru KTEST (0 = niciunul, 1..3, vezi ISimControl)
 
  private:
   void update();

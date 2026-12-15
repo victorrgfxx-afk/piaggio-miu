@@ -52,6 +52,9 @@ class ISimControl {
   virtual ~ISimControl() {}
   virtual bool control(const char* key, long value) = 0;
   virtual void describe(Json& j) = 0;  // adauga campurile starii curente
+  // Defect simulat al interfetei pentru KTEST in demo: 0 niciunul, 1 fara 12 V / linia K la masa,
+  // 2 TX nu ajunge pe linie, 3 ecou gresit.
+  virtual int lineFault() const { return 0; }
 };
 
 struct Links {
@@ -103,6 +106,7 @@ class Diag : public ILog {
   void cmdSim(char* a);
   void cmdModScan(char* a);
   void cmdVcap(char* a);
+  void cmdKtest();
 
   // legatura
   bool doConnect(char which, bool quick);

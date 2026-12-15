@@ -3,8 +3,10 @@ import { PROFILE_APP, exportProfile, importProfile, validateProfile } from '../p
 import { download } from '../recorder.js';
 import { ADC_DEFAULTS, VBAT_DEFAULTS, adcValue, ntcMv, vbatVolts } from '../sensors.js';
 import { DEFAULTS, idb } from '../store.js';
+import { SPEED_MAX, speedMaxOf } from '../bord.js';
 import { esc, fmt } from '../util.js';
 import { APP_VERSION } from '../version.js';
+import { PAINTS } from './bord.js';
 
 // Adresa depozitului, dedusa din adresa GitHub Pages (utilizator.github.io/depozit/).
 function repoUrl() {
@@ -42,7 +44,7 @@ export default {
   section: 'tools',
   eyebrow: 'Preferințe',
   title: 'Aplicația, pe gustul tău.',
-  sub: 'Aspect, scuter, profilul MIU, senzorul propriu, tensiunea bateriei, comportament la conectare și datele salvate în acest browser.',
+  sub: 'Aspect, bord, scuter, profilul MIU, senzorul propriu, tensiunea bateriei, comportament la conectare și datele salvate în acest browser.',
 
   mount(root, ctx) {
     const { settings, profiles, model, session } = ctx;
@@ -59,6 +61,12 @@ export default {
             .join('')}</div></div>
         <div class="opt"><div><b>Mod expert</b><span>Arată în Laborator comenzile care pot scrie în ECU (RAW!).</span></div><span class="switch"><input type="checkbox" data-expert ${settings.expert ? 'checked' : ''}><i></i></span></div>
         <div class="opt"><div><b>Zona roșie a turometrului</b><span>Turația de la care arcul devine roșu (rot/min).</span></div><input class="input" data-redline type="number" min="3000" max="15000" step="250" value="${settings.redline || DEFAULTS.redline}" style="width:100px"></div>
+      </article>
+      <article class="card s6"><div class="card-t">Bord</div>
+        <div class="opt"><div><b>Culoarea scuterului</b><span>Caroseria din spatele ceasului; o schimbi și direct din Bord.</span></div><select class="input" data-bpaint style="width:auto">${PAINTS.map(([k, n]) => `<option value="${k}" ${(settings.paint || 'menta') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        <div class="opt"><div><b>Scala vitezometrului</b><span>Până la ce viteză merge scala (km/h).</span></div>
+          <div class="seg" data-spmax>${SPEED_MAX.map((v) => `<button data-v="${v}" class="${speedMaxOf(settings) === v ? 'on' : ''}">${v}</button>`).join('')}</div></div>
+        <div class="opt"><div><b>Martorul de temperatură</b><span>Se aprinde roșu la eroarea de supraîncălzire raportată de MIU (P0217). Opțional, și peste un prag ales de tine din manualul modelului; gol = fără prag.</span></div><input class="input" data-tempwarn type="number" min="60" max="160" step="1" placeholder="°C" value="${settings.tempWarn ?? ''}" style="width:90px"></div>
       </article>
       <article class="card s6"><div class="card-t">Scuter</div>
         <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px">
@@ -153,6 +161,24 @@ export default {
       e.target.value = settings.redline;
       ctx.save();
     });
+    onChange('[data-bpaint]', (e) => {
+      settings.paint = e.target.value;
+      ctx.save();
+    });
+    root.querySelectorAll('[data-spmax] button').forEach((b) =>
+      b.addEventListener('click', () => {
+        settings.speedMax = Number(b.dataset.v);
+        ctx.save();
+        root.querySelectorAll('[data-spmax] button').forEach((x) => x.classList.toggle('on', x === b));
+      }),
+    );
+    onChange('[data-tempwarn]', (e) => {
+      const v = num(e.target.value);
+      settings.tempWarn = v !== null && v >= 60 && v <= 160 ? Math.round(v) : null;
+      e.target.value = settings.tempWarn ?? '';
+      ctx.save();
+      if (v !== null && settings.tempWarn === null) ctx.toast('Pragul trebuie să fie între 60 și 160 °C.', 'warn');
+    });
     const saveVehicle = () => {
       settings.vehicle.name = $('[data-vname]').value.trim() || DEFAULTS.vehicle.name;
       settings.vehicle.engine = $('[data-vengine]').value.trim() || DEFAULTS.vehicle.engine;
@@ -174,7 +200,7 @@ export default {
       });
     $('[data-demo]').addEventListener('click', () => {
       ctx.connectKind('demo');
-      ctx.go('panou');
+      ctx.go('bord');
     });
 
     // ---------------------------------------------------------- profil MIU

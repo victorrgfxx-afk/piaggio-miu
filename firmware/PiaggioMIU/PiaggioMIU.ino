@@ -97,7 +97,7 @@ void setup() {
   g_cmdq = xQueueCreate(6, sizeof(ble::Line));
   ble::begin(DEVICE_NAME, g_cmdq);
   Serial.println("{\"t\":\"log\",\"l\":\"i\",\"m\":\"PiaggioMIU " FW_VERSION
-                 " pornit. Comenzi: HELLO, CONNECT [@xx], POLL ..., DTC, CLEAR, INFO, SCAN, MODSCAN, VCAP\"}");
+                 " pornit. Comenzi: HELLO, KTEST, CONNECT [@xx], POLL ..., DTC, CLEAR, INFO, SCAN, MODSCAN, VCAP\"}");
 }
 
 void loop() {

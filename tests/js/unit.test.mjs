@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SIM_PROFILE, autoProfile, coverage, decodeLid, exportProfile, fieldRaw, fieldValue, findProfile, importProfile, removeField, setField, validateProfile } from '../../docs/js/profiles.js';
 import { ADC_DEFAULTS, adcValue, ntcMv, ntcTemp } from '../../docs/js/sensors.js';
-import { kwpStatus, nrcText, obdCode, obdText } from '../../docs/js/dtc.js';
+import { OBD_TEXT, SEV, codeGroup, explain, kwpStatus, nrcText, obdCode, obdText } from '../../docs/js/dtc.js';
 import { decodePid, supportedFromHex } from '../../docs/js/obd.js';
 import { planPoll } from '../../docs/js/planner.js';
 import { Model } from '../../docs/js/model.js';
@@ -120,6 +120,39 @@ test('coduri de eroare: SAE J2012 si octetul de stare KWP2000', () => {
   assert.equal(m.storage, 1);
   assert.equal(nrcText('22'), 'condiții nepotrivite (ex. motorul pornit)');
   assert.match(nrcText('99'), /0x99/);
+});
+
+test('erori pe intelesul oricui: fiecare cod cunoscut are gravitate, efect si sfat', () => {
+  for (const code of Object.keys(OBD_TEXT)) {
+    const e = explain(code, 'E0');
+    assert.ok(e.group, `${code} nu are grup`);
+    assert.ok([0, 1, 2].includes(e.sev), `${code} fara gravitate`);
+    assert.ok(e.eff.length > 20, `${code} fara efect`);
+    assert.ok(e.ride && e.ride.label && e.ride.text && ['ok', 'warn', 'bad'].includes(e.ride.tone), `${code} fara sfat`);
+    assert.doesNotMatch(e.text + e.eff + e.ride.text, /undefined|null|\bNaN\b/);
+  }
+  // clapeta = intrarea principala la alfa-N: grav; incalzirea sondei: poti circula
+  assert.equal(explain('P0120').sev, 2);
+  assert.equal(explain('P0120').ride.label, 'Nu forța motorul');
+  assert.equal(explain('P0135').ride.label, SEV[0].label);
+  assert.equal(explain('P0130').sev, 1);
+  // starea: memorat (01) nu e activ acum; intermitent (10) si prezent (11) sunt
+  assert.equal(explain('P0130', 0x20).now, false);
+  assert.equal(explain('P0130', 0x40).now, true);
+  assert.equal(explain('P0130', 0xe0).now, true);
+  assert.equal(explain('P0130').now, true); // OBD mod 03: fara octet de stare
+  // sfaturi specifice: imobilizator, supraincalzire, ABS
+  assert.equal(explain('P0513').ride.label, 'Motorul nu pornește');
+  assert.equal(explain('P0217').ride.label, 'Oprește motorul');
+  assert.equal(codeGroup('C1021'), 'chassis');
+  assert.match(explain('C1021').eff, /ABS/);
+  // coduri fara sens cunoscut: fara gravitate inventata
+  assert.equal(explain('P1607').sev, null);
+  assert.equal(explain('P1607').ride, null);
+  assert.match(explain('P1607').text, /specific Piaggio/);
+  assert.equal(explain('B1000').sev, null);
+  assert.equal(codeGroup('P0999'), null);
+  assert.equal(codeGroup('xyz'), null);
 });
 
 test('OBD mod 01: formule si PID-uri suportate', () => {

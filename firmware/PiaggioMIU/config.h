@@ -2,7 +2,7 @@
 // Configurare hardware. Modifica aici pinii daca placa ta e diferita.
 #pragma once
 
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.2.0"
 #define DEVICE_NAME "PiaggioMIU"
 
 // ---------------- Linia K (L9637D) ----------------

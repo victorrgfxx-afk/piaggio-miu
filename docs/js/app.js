@@ -1,6 +1,7 @@
 // Controlerul aplicatiei Piaggio MIU: navigare, conectare (BLE / USB / demo), starea globala.
 // Logica de diagnoza (identificare, profil, descoperire, citire, erori) e in session.js (testata in Node).
 import { ElecTest } from './electrical.js';
+import { Gps } from './gps.js';
 import { icon } from './icons.js';
 import { BleLink, DemoLink, SerialLink } from './link.js';
 import { METRICS } from './metrics.js';
@@ -9,6 +10,7 @@ import { Moto } from './moto.js';
 import { Recorder } from './recorder.js';
 import { Session } from './session.js';
 import { ProfileStore, loadSettings, saveSettings } from './store.js';
+import { Trip } from './trip.js';
 import { $, $$, closeModal, confirmBox, h, modal, setText, toast } from './ui.js';
 import { esc, fmt } from './util.js';
 import { VIEWS } from './views/index.js';
@@ -52,6 +54,14 @@ const ctx = {
 ctx.wizard = new Wizard({ model, session, demo: isDemo });
 ctx.moto = new Moto({ model, session }); // restul motocicletei: modulele de pe linia K
 ctx.elec = new ElecTest({ model, session, demo: isDemo }); // bateria si incarcarea (GPIO35)
+ctx.gps = new Gps({ model }); // viteza din GPS-ul telefonului, cand MIU nu o da
+ctx.trip = new Trip({ model }); // parcursul (cursa), din viteza
+ctx.gps.on('fix', () => (dirty = true));
+ctx.gps.on('state', (s) => {
+  dirty = true;
+  if (s === 'on') acquireWake();
+  else if (!keepAwake()) releaseWake();
+});
 ctx.moto.on('task', () => (acquireWake(), (dirty = true)));
 ctx.moto.on('done', () => (dirty = true));
 window.pmiu = ctx; // pentru depanare din consola
@@ -195,7 +205,7 @@ session.on('profile', () => (dirty = true));
 model.on('state', () => (dirty = true));
 
 // ecranul ramane aprins cat citeste live sau cat lucreaza la o sarcina lunga (scanare, captura, module)
-const keepAwake = () => ['polling', 'modscan', 'vcap'].includes(model.st.s) || ctx.moto.busy() || ctx.elec.busy();
+const keepAwake = () => ['polling', 'modscan', 'vcap'].includes(model.st.s) || ctx.moto.busy() || ctx.elec.busy() || ctx.gps.state === 'on';
 function onDeviceState(m) {
   if (keepAwake()) acquireWake();
   else if (m.s !== 'scanning' && m.s !== 'info') releaseWake();
@@ -218,7 +228,9 @@ function releaseWake() {
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && keepAwake()) acquireWake();
+  if (document.hidden) ctx.trip.flush();
 });
+window.addEventListener('pagehide', () => ctx.trip.flush());
 
 // ------------------------------------------------------------------ navigare
 let current = null;
@@ -232,7 +244,7 @@ function buildNav() {
       .map((v) => `<a href="#/${v.id}" data-r="${v.id}"><span class="ic">${icon(v.icon, 17)}</span><span class="lbl">${v.label}</span>${v.badge ? '<span class="badge" data-badge></span>' : ''}</a>`)
       .join('')}`;
   nav.innerHTML = sec('Diagnoză', VIEWS.filter((v) => v.section === 'diag')) + '<div class="nav-sep"></div>' + sec('Unelte', VIEWS.filter((v) => v.section === 'tools'));
-  const tabs = ['panou', 'live', 'erori', 'invatare'];
+  const tabs = ['bord', 'panou', 'erori', 'moto'];
   $('#tabbar').innerHTML =
     tabs
       .map((id) => VIEWS.find((v) => v.id === id))
@@ -245,7 +257,7 @@ function buildNav() {
 }
 
 function route() {
-  const id = (location.hash.match(/^#\/([\w-]+)/) || [])[1] || 'panou';
+  const id = (location.hash.match(/^#\/([\w-]+)/) || [])[1] || VIEWS[0].id;
   const v = VIEWS.find((x) => x.id === id) || VIEWS[0];
   if (current && current.destroy) current.destroy();
   currentView = v;
@@ -360,6 +372,8 @@ function palette() {
     ...Object.entries(METRICS).map(([k, m]) => ({ t: m.name, s: 'parametru', run: () => ctx.go(`live?${k}`) })),
     { t: 'Conectare…', s: 'acțiune', run: () => chooseAndConnect() },
     { t: 'Mod demo', s: 'acțiune', run: () => connect('demo') },
+    { t: 'Bordul scuterului (viteză, martori, erori pe înțeles)', s: 'pagină', run: () => ctx.go('bord') },
+    { t: 'Viteză din GPS (pornește / oprește)', s: 'acțiune', run: () => (ctx.gps.running ? ctx.gps.stop() : ctx.gps.start(), (settings.gps = ctx.gps.running), ctx.save(), ctx.go('bord')) },
     { t: 'Citește erorile', s: 'acțiune', run: () => (ctx.go('erori'), ctx.send('DTC').catch((e) => toast(e.message, 'bad'))) },
     { t: 'Învață harta MIU (asistent)', s: 'acțiune', run: () => ctx.go('invatare') },
     { t: 'Diagnoza întregii motociclete (module, ABS, raport)', s: 'acțiune', run: () => ctx.go('moto') },
@@ -531,6 +545,19 @@ function init() {
   route();
   registerSW();
   if (/[?&]demo\b/.test(location.search)) connect('demo');
+  resumeGps();
+}
+
+// GPS-ul porneste singur doar daca utilizatorul l-a pornit data trecuta si permisiunea e deja data
+// (fara sa cerem permisiunea la incarcarea paginii).
+async function resumeGps() {
+  if (!settings.gps || !navigator.permissions || !navigator.geolocation) return;
+  try {
+    const p = await navigator.permissions.query({ name: 'geolocation' });
+    if (p.state === 'granted') ctx.gps.start();
+  } catch {
+    /* */
+  }
 }
 
 init();

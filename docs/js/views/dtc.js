@@ -1,4 +1,4 @@
-import { kwpStatus, nrcText, obdCode, obdText, searchUrl } from '../dtc.js';
+import { explain, kwpStatus, nrcText, obdCode, searchUrl } from '../dtc.js';
 import { icon } from '../icons.js';
 import { esc, timeStr } from '../util.js';
 
@@ -10,20 +10,40 @@ export function errLine(rec, who = 'ECU') {
   return '';
 }
 
+// Un cod de eroare, pe intelesul oricui: ce componenta, cat de grav e, ce simti la condus si ce faci.
 export function codeRow(c, st, extra = '', { lamp = 'martor motor aprins', q = 'Piaggio MIU' } = {}) {
   const code = obdCode(c);
-  const t = obdText(code);
-  const s = st === null ? null : kwpStatus(st);
+  const s = st === null || st === undefined ? null : kwpStatus(st);
+  const x = explain(code, s);
   const lines = [];
   if (s) lines.push(`${esc(s.text)}${s.mil ? ` · <b>${esc(lamp)}</b>` : ''}${s.pendingTest ? ' · test neterminat' : ''}`);
   if (s && s.symptom.length) lines.push(esc(s.symptom.join('; ')));
   if (extra) lines.push(extra);
-  if (!t.exact) lines.push('descriere generală (cod specific producătorului sau nelistat)');
-  return `<div class="dtc"><span class="dtc-code ${s ? (s.present ? 'on' : '') : ''}">${code}</span>
-    <div><div class="dtc-t">${esc(t.text || code)}</div><div class="dtc-s">${lines.join('<br>')}${s ? ` · stare 0x${s.hex}` : ''}</div>
-    ${t.tip ? `<div class="dtc-s" style="margin-top:4px">${icon('help', 12)} ${esc(t.tip)}</div>` : ''}</div>
+  if (!x.exact) lines.push('descriere generală (cod specific producătorului sau nelistat)');
+  let ride = '';
+  const ex = [];
+  if (x.ride && x.now) {
+    ride = `<span class="ride ${x.ride.tone}"><i></i>${esc(x.ride.label)}</span>`;
+    if (x.eff) ex.push(`<p><b>Ce simți:</b> ${esc(x.eff)}</p>`);
+    ex.push(`<p><b>Ce faci:</b> ${esc(x.ride.text)}</p>`);
+  } else if (x.ride) {
+    ride = `<span class="ride ${x.sev === 2 ? 'warn' : 'ok'}"><i></i>Nu e activ acum</span>`;
+    if (x.eff) ex.push(`<p><b>Când apare:</b> ${esc(x.eff)}</p>`);
+    ex.push(`<p>Defectul a apărut și a dispărut — de obicei o mufă, un fir sau o masă care face contact prost. Șterge erorile și urmărește dacă revine. Dacă revine: <b>${esc(x.ride.label.toLowerCase())}</b>.</p>`);
+  } else if (!x.now) ex.push('<p>Acum nu e prezent: de obicei o mufă, un fir sau o masă care face contact prost. Șterge erorile și urmărește dacă revine.</p>');
+  if (x.tip) ex.push(`<p>${icon('help', 12)} <b>Verifică:</b> ${esc(x.tip)}</p>`);
+  return `<div class="dtc" data-code="${code}" data-sev="${x.sev === null ? '' : x.sev}"><span class="dtc-code ${s ? (s.present ? 'on' : '') : ''}">${code}</span>
+    <div><div class="dtc-t">${esc(x.text || code)} ${ride}</div><div class="dtc-s">${lines.join('<br>')}${s ? ` · stare 0x${s.hex}` : ''}</div>
+    ${ex.length ? `<div class="dtc-x">${ex.join('')}</div>` : ''}</div>
     <a class="btn sm" target="_blank" rel="noopener" href="${searchUrl(`${code} ${q}`)}">${icon('ext', 13)} Caută</a></div>`;
 }
+
+// Codurile ledului imobilizatorului (manualul de service Vespa GTS 250 i.e., diagnoza imobilizatorului).
+export const IMMO_BLINK = [
+  [1, 'Linia serială nu e detectată', 'cablajul dintre imobilizator (antena de la contact) și calculator'],
+  [2, 'Calculatorul nu vede semnalul transponderului', 'antena din jurul contactului sau o cheie fără transponder'],
+  [3, 'Calculatorul nu recunoaște cheia', 'cheie neprogramată pentru acest scuter'],
+];
 
 export default {
   id: 'erori',
@@ -50,6 +70,11 @@ export default {
       </article>
       <article class="card s8"><div class="card-h"><span class="card-t">MIU (KWP2000)</span><span class="badge" data-nk>0</span></div><div data-kwp class="empty"><b>Nicio citire</b>Apasă „Citește erorile”.</div></article>
       <article class="card s4"><div class="card-h"><span class="card-t">OBD standard</span><span class="badge" data-no>0</span></div><div data-obd class="empty"><b>Nicio citire</b>Apasă „Citește erorile”.</div></article>
+      <article class="card s12" data-immo>
+        <div class="card-h"><div><div class="card-t">Motorul nu pornește și ledul cheii clipește?</div><div class="card-sub">Ledul imobilizatorului de pe bord dă un cod: numără clipirile după ce pui contactul. Apoi ledul rămâne aprins și motorul nu pornește.</div></div></div>
+        <ul class="blink">${IMMO_BLINK.map(([n, t, w]) => `<li><span class="blink-n" aria-label="${n} ${n === 1 ? 'clipire' : 'clipiri'}">${'<i></i>'.repeat(n)}</span><div><b>${n} ${n === 1 ? 'clipire' : 'clipiri'} — ${esc(t)}</b><span>Verifică: ${esc(w)}.</span></div></li>`).join('')}</ul>
+        <p class="card-sub" style="margin-top:10px">Codurile sunt din manualul de service Vespa GTS 250 i.e.; pe alte modele pot diferi — verifică manualul modelului tău. O cheie nouă se programează la service, cu cheia master.</p>
+      </article>
     </div>`;
     const $ = (s) => root.querySelector(s);
     let reading = false;

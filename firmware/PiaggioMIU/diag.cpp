@@ -275,6 +275,7 @@ void Diag::command(const char* line) {
   else if (!strcmp(s, "SIM")) cmdSim(a);
   else if (!strcmp(s, "MODSCAN")) cmdModScan(a);
   else if (!strcmp(s, "VCAP")) cmdVcap(a);
+  else if (!strcmp(s, "KTEST")) cmdKtest();
   else emitErr("cmd", "comanda necunoscuta");
 }
 
@@ -282,7 +283,7 @@ void Diag::cmdHello() {
   Json j(_jb, sizeof _jb);
   j.begin().str("t", "hello").str("fw", FW_VERSION).str("dev", DEVICE_NAME).num("proto", 1);
   j.boolean("demo", _demo).boolean("sim", _l.sim != nullptr).boolean("adc", _adc != nullptr);
-  j.boolean("mods", true).boolean("vbat", _vbat != nullptr);
+  j.boolean("mods", true).boolean("vbat", _vbat != nullptr).boolean("ktest", true);
   j.end();
   _o.line(j.c_str());
   emitCfg();
@@ -1038,6 +1039,65 @@ void Diag::finishMods(bool abort, const char* err) {
 // demaror), tensiunea din primele 250 ms (v0) si din ultimele 500 ms (v1), anvelopa min/max pe 100 ms.
 // Valorile sunt mV pe pinul ADC: aplicatia le inmulteste cu raportul divizorului (si calibrarea).
 // Cererile catre ECU se opresc pe durata capturii, apoi modul anterior (citire live / repaus) continua.
+// KTEST: autotestul interfetei, fara ECU. Linia K in repaus, bucla TX -> L9637D -> K -> RX, ecoul a 16
+// octeti la viteza liniei si tensiunea de pe GPIO35 (daca divizorul e montat). Inchide sesiunea cu ECU-ul:
+// aplicatia reconecteaza dupa test. In demo, rezultatul vine din simulator (cu defectele din SIM kt=1..3).
+void Diag::cmdKtest() {
+  leaveTask();
+  _mode = MD_IDLE;
+  _modAddr = 0;
+  KSelfTest t;
+  memset(&t, 0, sizeof t);
+  t.first = -1;
+  t.got = -1;
+  int fault = 0;
+  bool sim = _demo || !_l.k;
+  disconnectAll();
+  if (!sim) {
+    _l.k->selfTest(t);
+  } else {
+    fault = _l.simctl ? _l.simctl->lineFault() : 0;
+    t.idle = fault != 1;
+    t.loop = t.idle && fault != 2;
+    t.rel = t.loop;
+    if (t.rel) {
+      t.n = KLine::SELFTEST_N;
+      t.ok = fault == 3 ? 11 : t.n;
+      if (fault == 3) {
+        t.first = 5;
+        t.sent = 0xF0;
+        t.got = 0xF8;  // un bit pierdut: zgomot / masa proasta
+      }
+    }
+  }
+  int vb = -1;
+  if (_vbat && (_cfg.vbat || _demo)) vb = fault == 1 ? 3 : _vbat->readMv();
+  Json j(_jb, sizeof _jb);
+  j.begin().str("t", "ktest").boolean("demo", sim).num("idle", t.idle).num("loop", t.loop).num("rel", t.rel);
+  j.num("n", t.n).num("ok", t.ok).num("first", t.first);
+  if (t.first >= 0) {
+    char h[3];
+    hex2(t.sent, h);
+    j.str("sent", h);
+    if (t.got >= 0) {
+      hex2((uint8_t)t.got, h);
+      j.str("got", h);
+    }
+  }
+  j.unum("baud", _l.k ? _l.k->baud() : 10400);
+  if (vb >= 0) j.num("vb", vb);
+  j.end();
+  _o.line(j.c_str());
+  // nivel 'i': aplicatia afiseaza ea rezultatul, pe intelesul tuturor (linia ramane in Jurnal)
+  log('i',
+      !t.idle  ? "Autotest: linia K e LOW in repaus (fara 12 V pe VS, fara rezistorul de 510 ohm sau K la masa)"
+      : !t.loop ? "Autotest: TX nu ajunge pe linia K (L9637D pin 4 / pin 3 = 3,3 V / pin 1 RX)"
+      : !t.rel  ? "Autotest: linia K nu revine HIGH dupa eliberare (rezistorul de 510 ohm / VS)"
+      : t.ok != t.n ? "Autotest: ecou gresit la viteza liniei (masa comuna, zgomot, viteza UART)"
+                    : "Autotest interfata: linia K, L9637D si ecoul sunt in regula");
+  emitSt("idle");
+}
+
 void Diag::cmdVcap(char* a) {
   if (toupper((unsigned char)a[0]) == 'S') {  // VCAP STOP: opreste doar captura (citirea live continua)
     if (_mode == MD_VCAP) finishVcap(true);

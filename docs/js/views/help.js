@@ -252,7 +252,8 @@ export default {
           <li>Scrie firmware-ul pe ESP32 (pagina <a href="#/firmware">Firmware</a>).</li>
           <li>Montează interfața după schemă și leagă-o la mufă. Scuterul pe cric central.</li>
           <li>Pune contactul (motorul poate fi oprit). LED-ul de pe placă clipește scurt la 2 s: interfața e pornită.</li>
-          <li>Aici: <b>Conectare → Bluetooth → PiaggioMIU</b>. Firmware-ul încearcă singur variantele de protocol (KWP2000 fast init și 5 baud, adresele 0x10, 0x11, 0x12 și OBD). Prima dată poate dura până la ~30 s; varianta găsită se memorează.</li>
+          <li>Aici: <b>Conectare → Bluetooth → PiaggioMIU</b>. Întâi interfața se testează singură (câteva secunde): nivelul liniei K, comanda ESP32 → L9637D → linia K, ecoul a 16 octeți la 10400 baud și, cu divizorul montat, bateria. Dacă un pas nu trece, aplicația îți spune ce fir sau ce pin să verifici și nu mai caută MIU-ul. Rezultatul e în <a href="#/info">Info ECU</a>.</li>
+          <li>Apoi firmware-ul încearcă singur variantele de protocol (KWP2000 fast init și 5 baud, adresele 0x10, 0x11, 0x12 și OBD). Prima dată poate dura până la ~30 s; varianta găsită se memorează.</li>
           <li>Aplicația citește identificarea ECU (1A xx) și erorile. Dacă MIU-ul nu e cunoscut, caută singură identificatorii de date 21 01…FE (cam un minut).</li>
           <li>În <a href="#/invatare">Învățare</a>, asistentul îți arată în câteva minute ce octet e clapeta, turația, bateria și temperaturile. Profilul se salvează și îl poți exporta.</li>
           <li>LED aprins cu sclipiri scurte = citire live în curs.</li>
@@ -280,6 +281,19 @@ export default {
           <p><b>Niciodată peste 3,3 V pe GPIO34.</b> Nu lega senzorul unui ceas de bord în paralel: le strici citirea amândurora.</p>
         </div>
       </article>
+      <article class="card s6"><div class="card-t">Bordul</div>
+        <div class="prose">
+          <p>Pagina <a href="#/bord">Bord</a> arată ca bordul rotund al unui scuter: viteza cu ac și în cifre, turația și ceasul pe ecranul LCD, temperatura motorului și bateria în cele două semiluni de jos, plus martorii. Totul vine din date reale; ce lipsește apare cu „—”, nu inventat.</p>
+          <ul>
+            <li><b>Viteza</b>: de la MIU (sau OBD), dacă profilul o are. Altfel, din <b>GPS-ul telefonului</b>, dacă îl pornești în cardul Cursă. Din poziție se păstrează doar viteza: poziția nu se salvează și nu pleacă de pe telefon. Sursa apare în mijlocul ceasului (MIU / OBD / GPS).</li>
+            <li><b>Martorul motorului</b> (portocaliu): MIU are o eroare activă acum (prezentă sau intermitentă) sau raportează martorul aprins. Codurile doar memorate nu-l aprind.</li>
+            <li><b>Temperatura</b>: albastru sub 40 °C (motor rece, mergi ușor); roșu la eroarea de supraîncălzire raportată de MIU (P0217) sau peste pragul pus de tine în <a href="#/setari">Setări › Bord</a>, după manualul modelului. Aplicația nu inventează un prag.</li>
+            <li><b>Bateria</b> (roșu): peste 15,2 V (supraîncărcare), sub 13 V la peste 4500 rot/min (nu încarcă) sau sub 12 V cu motorul oprit (descărcată), după pragurile din testul electric.</li>
+            <li><b>ABS</b>: apare doar dacă scanarea modulelor (pagina Motocicletă) a găsit un ABS; se aprinde când acesta are o eroare activă.</li>
+          </ul>
+          <p>Erorile sunt explicate pe înțeles: cât de grav e (<i>Poți circula</i> / <i>Mergi la service curând</i> / <i>Nu forța motorul</i>), ce simți la condus, ce faci și ce verifici. Culoarea scuterului o alegi din bulinele de sub ceas.</p>
+        </div>
+      </article>
       <article class="card s6"><div class="card-t">Diagnoza întregii motociclete</div>
         <div class="prose">
           <p>Pagina <a href="#/moto">Motocicletă</a> merge dincolo de calculatorul de motor:</p>
@@ -297,6 +311,8 @@ export default {
         <div class="prose">
           <h3>Nu găsesc „PiaggioMIU” la Bluetooth</h3>
           <p>Verifică alimentarea ESP32 (LED-ul). Folosește Chrome sau Edge (Android, Windows, macOS, Linux); pe iPhone, aplicația <b>Bluefy</b>. Pe Android activează Locația dacă sistemul o cere pentru Bluetooth.</p>
+          <h3>Autotestul interfeței nu trece</h3>
+          <p>Rezultatul pas cu pas e în <a href="#/info">Info ECU</a>, cu ce trebuie verificat la primul pas care nu trece; după reparație, apasă „Testează interfața”.</p>
           <h3>„TX nu se vede pe RX” sau „Linia K e blocată LOW”</h3>
           <p>Mesaje de la autotestul firmware-ului (în <a href="#/jurnal">Jurnal</a>). Verifică: L9637D pin 3 = 3,3 V, pin 7 ≈ 11–12 V, pin 5 la masă, firele TX/RX neinversate, rezistorul de 510 Ω între pinii 6 și 7. „Blocată LOW” înseamnă că linia K e la masă: ai ales pinul de masă al mufei sau lipsește +12 V pe VS.</p>
           <h3>„ECU MIU nu răspunde pe linia K”</h3>
@@ -319,6 +335,9 @@ export default {
             <li>Erorile KWP2000 (18 / 17 / 13) cu starea fiecărui cod, ștergerea (14) și erorile OBD, dacă ECU le are.</li>
             <li>Descoperirea identificatorilor 21 xx, asistentul de învățare și profilurile, rulate cap-coadă pe firmware-ul real cu un simulator MIU (modul demo).</li>
             <li>Scanarea modulelor de pe linia K, sesiunea cu un al doilea modul (un ABS simulat la 0x28, cu erori), revenirea la motor, captura de tensiune la pornire și verdictele testului electric.</li>
+            <li>Autotestul interfeței (linia K, bucla TX → RX, ecoul la 10400 baud), cu defecte simulate: lipsă 12 V, TX întrerupt, ecou greșit.</li>
+            <li>Explicația fiecărui cod de eroare cunoscut (gravitate, efect, sfat) și starea lui (activ acum / memorat).</li>
+            <li>Bordul: martorii și verdictul general pe datele simulatorului, viteza din GPS (locație simulată) și cursa.</li>
             <li>Codul firmware-ului se compilează pentru ESP32 la fiecare modificare.</li>
           </ul>
           <h3>De confirmat pe scuterul tău</h3>

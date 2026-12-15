@@ -1,9 +1,11 @@
 # Piaggio MIU — diagnoză pentru calculatorul Magneti Marelli MIU (scutere Piaggio / Vespa)
 
 Interfață **ESP32 + L9637D** pe linia K și o **aplicație web** (PWA, găzduită pe GitHub Pages)
-pentru date live, pentru citirea și ștergerea erorilor și pentru **diagnoza întregii motociclete**:
+cu un **bord rotund ca al scuterului** (viteză, turație, temperatură, baterie, martori), date live,
+citirea și ștergerea erorilor **explicate pe înțeles** și **diagnoza întregii motociclete**:
 celelalte module de pe linia K (de ex. ABS-ul), bateria, demarorul și încărcarea, cu un raport la final.
-Aplicația se conectează la interfață prin Bluetooth LE sau prin cablu USB.
+Aplicația se conectează la interfață prin Bluetooth LE sau prin cablu USB și **își testează singură
+interfața** la fiecare conectare.
 
 **Aplicația:** https://victorrgfxx-afk.github.io/piaggio-miu/ (după activarea GitHub Pages, vezi
 [Publicarea](#publicarea-aplicației-pe-github-pages)). Modul demo, fără interfață:
@@ -27,6 +29,22 @@ https://victorrgfxx-afk.github.io/piaggio-miu/?demo
 
 ## Ce face
 
+**Bordul** (pagina de start), în stilul bordurilor rotunde ale scuterelor clasice:
+- vitezometru cu ac și viteza în cifre; viteza vine de la MIU / OBD, iar dacă ECU-ul nu o dă, din **GPS-ul
+  telefonului** (opțional; din poziție se păstrează doar viteza, poziția nu se salvează și nu pleacă de pe telefon);
+- ecranul LCD cu turația (cifre și bargraf cu zonă roșie), ceasul și cursa; semilunile cu temperatura motorului și bateria;
+- **martorii**, din date reale: motor (o eroare activă acum sau martorul raportat de MIU), temperatură (albastru sub
+  40 °C; roșu la eroarea de supraîncălzire P0217 sau peste pragul pus de tine după manualul modelului — aplicația nu
+  inventează un prag), baterie (supraîncărcare peste 15,2 V, „nu încarcă” sub 13 V la turație mare, descărcată sub
+  12 V cu motorul oprit), ABS (doar dacă scanarea modulelor a găsit un ABS);
+- **pe scurt**: un verdict pe înțeles („Totul în regulă”, „Mergi la service curând”, „Nu forța motorul”, „Oprește
+  motorul”), martorii aprinși explicați, erorile active, motorul, bateria și cursa (distanță, timp în mers, medie, maximă);
+- culoarea scuterului (verde mentă, bleu, bej, alb, roșu, bleumarin, negru) și scala vitezometrului (100–160 km/h).
+
+**Autotestul interfeței** (`KTEST`), automat la fiecare conectare și din pagina Info ECU: nivelul liniei K în
+repaus, comanda ESP32 → L9637D → linia K și revenirea ei, ecoul a 16 octeți la 10400 baud și, cu divizorul montat,
+bateria. La primul pas care nu trece, aplicația spune exact ce fir sau ce pin să verifici și nu mai caută MIU-ul.
+
 **Date live** (după ce profilul e învățat; fiecare valoare își arată sursa, de ex. `21 01 · octeții 0–1`):
 
 | Ce ai cerut | Ce există la MIU | În aplicație |
@@ -41,6 +59,10 @@ https://victorrgfxx-afk.github.io/piaggio-miu/?demo
 **Erori:** citire KWP2000 (`18`, cu rezervă `17` și `13`) cu starea fiecărui cod (prezent, memorat,
 intermitent, martor aprins, test neterminat), ștergere (`14`), plus erorile OBD dacă ECU-ul răspunde la OBD.
 Codurile sunt afișate ca P/C/B/U (SAE J2012). Erorile se citesc automat la conectare.
+Fiecare cod cunoscut e **explicat pe înțeles**: cât de grav e (*Poți circula* / *Mergi la service curând* /
+*Nu forța motorul*), ce simți la condus, ce faci și ce verifici; un cod doar memorat apare „nu e activ acum”
+(de obicei o mufă, un fir sau o masă). Pentru codurile specifice Piaggio (`P1xxx`) aplicația nu inventează
+o gravitate. Pagina Erori are și codurile ledului imobilizatorului (1 / 2 / 3 clipiri).
 
 **Diagnoza întregii motociclete** (pagina **Motocicletă**):
 - **modulele de pe linia K:** scanarea încearcă pe rând adresele `01…EF` (fast init, ≈ 2 minute; opțional init
@@ -188,7 +210,7 @@ arduino-cli lib install "NimBLE-Arduino@2.6.0"
 arduino-cli compile --fqbn esp32:esp32:esp32 --upload -p /dev/ttyUSB0 firmware/PiaggioMIU
 ```
 
-Firmware-ul ocupă **655 218 octeți (49 %)** din 1 310 720 de program și **37 964 octeți (11 %)** din
+Firmware-ul ocupă **663 566 octeți (50 %)** din 1 310 720 de program și **37 996 octeți (11 %)** din
 327 680 de RAM.
 
 ## Publicarea aplicației pe GitHub Pages
@@ -226,6 +248,8 @@ browserului: Instalează / Adaugă pe ecranul de start.
      0x11, 0x12 și adresa OBD 0x33, apoi o a doua trecere cu P4 = 6 ms (pentru ECU-urile care nu acceptă
      octeții testerului lipiți). Prima dată poate dura până la ~30 s.
      Varianta găsită se memorează.
+   - Întâi interfața se testează singură (câteva secunde): linia K, comanda TX → RX prin L9637D, ecoul la
+     10400 baud și bateria. Dacă un pas nu trece, aplicația îți spune ce să verifici (pagina Info ECU).
 5. Aplicația citește identificarea ECU și erorile. Dacă MIU-ul nu e cunoscut, scanează singură
    identificatorii `21 01…FE` (cam un minut).
 6. **Învățare → Asistent:** patru experimente (clapetă, turație, baterie, temperaturi). Fiecare îți spune ce
@@ -238,6 +262,8 @@ browserului: Instalează / Adaugă pe ecranul de start.
 
 - **Nu apare „PiaggioMIU” la Bluetooth:** verifică alimentarea (LED-ul). Pe Android activează Locația, dacă
   sistemul o cere pentru Bluetooth.
+- **Autotestul interfeței nu trece:** în Info ECU vezi fiecare pas, cu ce trebuie verificat la primul care
+  nu trece; după reparație apasă „Testează interfața”.
 - **„TX nu se vede pe RX”** (autotest, în Jurnal): verifică L9637D pin 3 = 3,3 V, pin 7 ≈ 12 V, pin 5 la masă
   și firele TX/RX (neinversate).
 - **„Linia K e blocată LOW”:** linia K e la masă. Ai ales pinul de masă al mufei, lipsește +12 V pe VS sau
@@ -253,21 +279,23 @@ browserului: Instalează / Adaugă pe ecranul de start.
 ## Ce e verificat și ce verifici tu o dată
 
 **Verificat automat** (în CI, la fiecare push):
-- **Teste host C++:** 440 de verificări pe codul firmware-ului, cu sanitizere (ASan + UBSan). Acoperă:
+- **Teste host C++:** 472 de verificări pe codul firmware-ului, cu sanitizere (ASan + UBSan). Acoperă:
   - fast init și init la 5 baud, toate formatele de antet KWP2000, ecoul L9637D, reîncercările,
     „response pending” (NRC 0x78) și „busy” (NRC 0x21), keep-alive (`3E`), pierderea și refacerea legăturii;
   - erorile KWP2000 (`18` / `17` / `13`) cu starea fiecărui cod, ștergerea (`14`), erorile OBD;
   - citirea ciclică `21 xx` cu identificatori rapizi și lenți, scannerul și identificarea `1A`;
-  - autotestul liniei K;
+  - autotestul liniei K și comanda `KTEST` (cu defecte simulate: linie la masă, TX întrerupt, ecou greșit);
   - scanarea modulelor (`MODSCAN`, cu un al doilea modul simulat pe linie), sesiunea cu alt modul
     (`CONNECT @28`: identificare, erori, ștergere), revenirea la motor, captura de tensiune la pornire (`VCAP`).
-- **Teste JavaScript:** 33 de teste. Acoperă decodarea câmpurilor și profilurile, importul și exportul,
+- **Teste JavaScript:** 42 de teste. Acoperă decodarea câmpurilor și profilurile, importul și exportul,
   algoritmii de învățare pe date sintetice cu zgomot, erorile și NRC-urile, planificatorul de citire, lista
   offline a service worker-ului, independența față de alte aplicații de pe același domeniu și protecția la
   interfața greșită. Includ teste cap-coadă în care firmware-ul real,
   compilat în WebAssembly, discută cu simulatorul MIU: conectare, identificare, descoperire `21 xx`,
   toate cele patru experimente ale asistentului, citirea și ștergerea erorilor, diagnoza completă cu un ABS
-  simulat (cod `C1021`), oprirea scanării și cei patru pași ai testului electric, cu raportul.
+  simulat (cod `C1021`), oprirea scanării și cei patru pași ai testului electric, cu raportul, autotestul
+  interfeței cu defecte simulate, explicația fiecărui cod de eroare cunoscut, martorii și verdictul bordului,
+  viteza din GPS (Geolocation simulat) și cursa.
 - **Compilarea firmware-ului** pentru ESP32: arduino-cli, nucleu esp32 3.2.0, NimBLE-Arduino 2.6.0, fără
   avertismente în codul proiectului.
 - Aplicația a fost verificată și în Chromium: toate paginile, pe desktop și pe telefon, modul demo,
@@ -324,7 +352,8 @@ Structura:
   - Bluetooth (Nordic UART) și UART: `platform_esp32.*`;
   - pinii și numele: `config.h`.
 - `docs/` — aplicația web, fără pas de build:
-  - logica (sesiune, profiluri, învățare, asistent, module, test electric, raport), testată în Node: `docs/js`;
+  - logica (sesiune, profiluri, învățare, asistent, module, test electric, raport, autotest, bord, GPS, cursă),
+    testată în Node: `docs/js`;
   - pagini: `docs/js/views`;
   - nucleul demo: `docs/wasm/piaggio_miu.wasm`.
 - `tools/wasm/build.sh` și `tools/wasm/demo.cpp` — firmware-ul în WebAssembly.
@@ -332,7 +361,7 @@ Structura:
 - `.github/workflows/ci.yml` — testele, compilarea și publicarea.
 
 Protocolul dintre aplicație și interfață e JSON pe linii, prin Bluetooth (Nordic UART) sau USB (115200).
-Comenzi: `HELLO`, `CONNECT [K|S|A]`, `CONNECT @xx` (alt modul, adresa 01…EF), `DISCONNECT`,
+Comenzi: `HELLO`, `KTEST` (autotestul interfeței), `CONNECT [K|S|A]`, `CONNECT @xx` (alt modul, adresa 01…EF), `DISCONNECT`,
 `POLL L=01,02 l=03 A=1`, `STOP`, `DTC`, `CLEAR`, `INFO`, `SCAN L|I de la până la`, `MODSCAN [F|S] [de la] [până la]`,
 `VCAP [ms]` / `VCAP STOP`, `CFG cheie=valoare…` (ex. `CFG vb=1` pentru intrarea de tensiune),
 `RAW <hex>` (doar servicii de citire), `RAW! <hex>`. Răspunsurile din sesiunea cu alt modul poartă `"m":"xx"`.
@@ -352,6 +381,11 @@ Comenzi: `HELLO`, `CONNECT [K|S|A]`, `CONNECT @xx` (alt modul, adresa 01…EF), 
   [Piaggio X9 — regulatorul](https://www.manualslib.com/manual/1166357/Piaggio-X9.html?page=121) și
   [tensiunea de încărcare](https://www.manualslib.com/manual/1166357/Piaggio-X9.html?page=125),
   [Vespa LX 50 — cu luminile aprinse](https://www.manualslib.com/manual/814249/Vespa-Lx-50.html?page=52).
+- Erorile: codurile MIU văzute pe motociclete cu MIU (Moto Guzzi V7 / V9, [guzzitech](https://www.guzzitech.com/forums/threads/13-v7-v9-miu-ecu-error-codes.12522/));
+  strategia alfa-N a MIU (clapeta și turația ca intrări principale): documentația Piaggio de instruire pentru
+  [MIU G3](https://steelbytes.com/vespadocs/BINs%20and%20XDFs/docs/MIUG3%20info.pdf); codurile ledului imobilizatorului:
+  [manualul de service Vespa GTS 250 i.e.](https://www.manualslib.com/manual/986099/Vespa-Gts-250-I-E.html?page=81).
+- GPS: specificația W3C [Geolocation](https://www.w3.org/TR/geolocation/) (`coords.speed` în m/s, `accuracy` în metri).
 - Espressif, ghidul ESP32-DevKitC: placa se alimentează dintr-o singură sursă odată (USB, pinul 5V sau pinul 3V3).
 - Cablul Fiat 3 pini → OBD2 pentru Vespa / Piaggio: FiCOM (obdtester.com), listele ECU-urilor Vespa și Piaggio.
 - Mufa cu 3 pini și locul ei: cablurile Marelli cu 3 pini pentru Piaggio / Vespa (de ex. Dimsport F32GN042B),

@@ -401,6 +401,41 @@ TEST(kline_no_loopback) {
   CHECK(r.k.lastError() == TR_ECHO);
 }
 
+TEST(kline_selftest_ok_and_faults) {
+  KRig r;
+  CHECK(r.k.connect(r.log));
+  KSelfTest t;
+  r.k.selfTest(t);
+  CHECK(!r.k.connected());  // testul inchide sesiunea (linia trebuie sa fie libera)
+  CHECK(t.idle == 1 && t.loop == 1 && t.rel == 1);
+  CHECK(t.n == KLine::SELFTEST_N && t.ok == KLine::SELFTEST_N && t.first == -1);
+  CHECK(r.k.connect(r.log));  // dupa test, conectarea merge din nou
+  r.k.disconnect();
+
+  r.link.garbleEcho = true;  // zgomot: un bit gresit la fiecare al 3-lea octet
+  r.k.selfTest(t);
+  CHECK(t.idle && t.loop && t.rel && t.n == 16);
+  CHECK(t.ok < 16 && t.ok >= 10 && t.first >= 0 && t.got >= 0 && (uint8_t)t.got == (uint8_t)(t.sent ^ 0x08));
+  r.link.garbleEcho = false;
+
+  r.link.echo = false;  // bucla pe pin merge, dar UART-ul nu primeste nimic (RX pe alt pin / viteza)
+  r.k.selfTest(t);
+  CHECK(t.idle && t.loop && t.rel && t.ok == 0 && t.first == 0 && t.got == -1);
+  r.link.echo = true;
+
+  r.link.noLoop = true;  // TX nu ajunge pe linie
+  r.k.selfTest(t);
+  CHECK(t.idle == 1 && t.loop == 0 && t.n == 0 && t.ok == 0);
+  r.link.noLoop = false;
+
+  r.link.stuckLow = true;  // fara 12 V pe VS / fara 510 ohm / K la masa
+  r.k.selfTest(t);
+  CHECK(t.idle == 0 && t.loop == 0 && t.rel == 0 && t.n == 0);
+  r.link.stuckLow = false;
+  r.k.selfTest(t);
+  CHECK(t.ok == 16);
+}
+
 TEST(kline_ignition_off_full_search_fails_cleanly) {
   KRig r;
   r.link.p.powered = false;
@@ -1021,6 +1056,61 @@ struct SimVbatAdc : public IAdc {
   EcuSim& sim;
   int readMv() override { return (int)(sim.state().batt * 1000.0f / 11.0f + 0.5f); }
 };
+
+TEST(diag_ktest_kline_and_demo) {
+  {
+    KDiagRig r;
+    r.d->command("CONNECT");
+    CHECK(r.d->connected());
+    r.out.clear();
+    r.d->command("KTEST");
+    CHECK(!r.d->connected());
+    std::string k = r.out.last("\"t\":\"ktest\"");
+    CHECK(k.find("\"demo\":false") != npos && k.find("\"idle\":1,\"loop\":1,\"rel\":1") != npos);
+    CHECK(k.find("\"n\":16,\"ok\":16,\"first\":-1") != npos && k.find("\"baud\":10400") != npos);
+    CHECK(k.find("\"vb\"") == npos);  // fara divizor (vb=0 / fara intrare): fara tensiune
+    CHECK(r.out.last("\"t\":\"st\"").find("\"s\":\"idle\"") != npos);
+    CHECK(r.out.count("Autotest interfata") == 1);
+    CHECK(allJson(r.out));
+    r.d->command("CONNECT");
+    CHECK(r.d->connected());
+    r.link.stuckLow = true;
+    r.d->command("KTEST");
+    k = r.out.last("\"t\":\"ktest\"");
+    CHECK(k.find("\"idle\":0,\"loop\":0,\"rel\":0,\"n\":0,\"ok\":0") != npos);
+    CHECK(r.out.count("linia K e LOW in repaus") == 1);
+    r.link.stuckLow = false;
+    r.link.garbleEcho = true;
+    r.d->command("KTEST");
+    k = r.out.last("\"t\":\"ktest\"");
+    CHECK(k.find("\"sent\":\"") != npos && k.find("\"got\":\"") != npos && k.find("\"ok\":16") == npos);
+    CHECK(allJson(r.out));
+  }
+  {
+    DemoRig r;
+    SimVbatAdc vb(r.sim);
+    r.d->setVbat(&vb);
+    r.d->command("CONNECT S");
+    CHECK(r.d->connected());
+    r.d->command("KTEST");
+    std::string k = r.out.last("\"t\":\"ktest\"");
+    CHECK(k.find("\"demo\":true") != npos && k.find("\"ok\":16,\"first\":-1") != npos);
+    CHECK(k.find("\"vb\":114") != npos || k.find("\"vb\":115") != npos);  // 12,6 V / 11
+    CHECK(!r.d->connected());
+    r.d->command("SIM kt=1");
+    r.d->command("KTEST");
+    k = r.out.last("\"t\":\"ktest\"");
+    CHECK(k.find("\"idle\":0") != npos && k.find("\"vb\":3") != npos);
+    r.d->command("SIM kt=3");
+    r.d->command("KTEST");
+    k = r.out.last("\"t\":\"ktest\"");
+    CHECK(k.find("\"ok\":11,\"first\":5,\"sent\":\"F0\",\"got\":\"F8\"") != npos);
+    r.d->command("SIM kt=0");
+    r.d->command("CONNECT S");
+    CHECK(r.d->connected());
+    CHECK(allJson(r.out));
+  }
+}
 
 TEST(kline_probe_addr_modules) {
   KRig r;

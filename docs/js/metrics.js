@@ -4,6 +4,7 @@
 //   calc = calculata din alte marimi
 //   adc  = senzor propriu pe intrarea analogica a ESP32 (ex. NTC pentru uleiul motorului)
 //   vbat = tensiunea bateriei masurata de interfata (divizor pe GPIO35)
+//   gps  = viteza din GPS-ul telefonului (doar daca MIU / OBD nu o dau)
 // Un MIU calculeaza benzina din pozitia clapetei si turatie (plus presiunea din admisie, unde exista senzor): nu are turbo si nici
 // debitmetru (MAF); marimile echivalente utile sunt clapeta, timpul de injectie si sonda lambda.
 
@@ -16,7 +17,7 @@ export const METRICS = {
   load: { name: 'Sarcină calculată', short: 'Sarcină', unit: '%', dec: 0, min: 0, max: 100, group: 'motor', icon: 'load', src: [{ p: 'load' }, { o: 0x04 }] },
   adv: { name: 'Avans aprindere', short: 'Avans', unit: '°', dec: 1, min: -10, max: 50, group: 'motor', icon: 'spark', src: [{ p: 'adv' }, { o: 0x0e }] },
   stepper: { name: 'Motoraș pas-cu-pas ralanti — poziție', short: 'Stepper', unit: 'pași', dec: 0, min: 0, max: 255, group: 'motor', icon: 'sliders', src: [{ p: 'stepper' }] },
-  speed: { name: 'Viteză', short: 'Viteză', unit: 'km/h', dec: 0, min: 0, max: 160, group: 'motor', icon: 'gauge', src: [{ p: 'speed' }, { o: 0x0d }] },
+  speed: { name: 'Viteză', short: 'Viteză', unit: 'km/h', dec: 0, min: 0, max: 160, group: 'motor', icon: 'gauge', src: [{ p: 'speed' }, { o: 0x0d }, { gps: true }] },
   map: { name: 'Presiune galerie admisie (MAP)', short: 'MAP', unit: 'mbar', dec: 0, min: 200, max: 1100, group: 'motor', icon: 'wind', src: [{ p: 'map' }, { o: 0x0b, k: 10 }] },
 
   inj: { name: 'Timp de injecție', short: 'Injecție', unit: 'ms', dec: 2, min: 0, max: 20, group: 'comb', icon: 'drop', src: [{ p: 'inj' }] },
@@ -78,6 +79,7 @@ export function sourceIndex() {
       if (s.calc) add('calc', key);
       if (s.adc || s.adcRaw) add('adc', key);
       if (s.vbat) add('vbat', key);
+      if (s.gps) add('gps', key);
     }
   }
   return idx;
@@ -89,6 +91,7 @@ export function srcLabel(s) {
   if (s.o !== undefined) return 'OBD';
   if (s.adc || s.adcRaw) return 'ADC';
   if (s.vbat) return 'ESP32';
+  if (s.gps) return 'GPS';
   return 'calc';
 }
 

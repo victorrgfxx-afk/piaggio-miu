@@ -112,6 +112,58 @@ int KLine::lineTest() {
   return lv == 0 ? LT_OK : LT_NO_LOOP;
 }
 
+// Modelul de octeti pentru ecou: fronturi in toate pozitiile (55/AA), linia tinuta jos ~0,9 ms (00),
+// tinuta sus (FF) si combinatii. Fara init si fara antet: un ECU KWP2000 ii ignora (asteapta fast init
+// sau adresa la 5 baud), deci testul se poate face si cu scuterul legat.
+static const uint8_t SELFTEST_PAT[KLine::SELFTEST_N] = {0x55, 0xAA, 0x00, 0xFF, 0x0F, 0xF0, 0x33, 0xCC,
+                                                         0x5A, 0xA5, 0x01, 0x80, 0x7E, 0xE7, 0x96, 0x69};
+
+void KLine::selfTest(KSelfTest& t) {
+  memset(&t, 0, sizeof t);
+  t.first = -1;
+  t.got = -1;
+  disconnect();
+  _l.end();
+  _active = false;
+  _l.setTx(true);
+  _c.delayMs(10);
+  int lv = _l.rxLevel();
+  if (lv == 0) {
+    _c.delayMs(100);
+    lv = _l.rxLevel();
+  }
+  t.idle = lv ? 1 : 0;
+  if (t.idle) {
+    _l.setTx(false);
+    _c.delayMs(3);
+    t.loop = _l.rxLevel() == 0 ? 1 : 0;
+    _l.setTx(true);
+    _c.delayMs(3);
+    t.rel = _l.rxLevel() ? 1 : 0;
+  }
+  if (t.idle && t.loop && t.rel) {
+    _l.begin(_baud);
+    _c.delayMs(5);
+    _l.clearInput();
+    t.n = SELFTEST_N;
+    for (int i = 0; i < SELFTEST_N; i++) {
+      _l.write(SELFTEST_PAT + i, 1);
+      int b = _l.read(ECHO_TIMEOUT);
+      if (b == SELFTEST_PAT[i]) {
+        t.ok++;
+      } else if (t.first < 0) {
+        t.first = (int16_t)i;
+        t.sent = SELFTEST_PAT[i];
+        t.got = (int16_t)b;
+      }
+    }
+    _c.delayMs(5);
+    _l.clearInput();
+    _l.end();
+  }
+  _lastTx = _c.ms();
+}
+
 bool KLine::checkLine(ILog& log) {
   int lt = lineTest();
   if (lt == LT_STUCK_LOW) {

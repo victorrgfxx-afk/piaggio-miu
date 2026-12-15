@@ -31,6 +31,19 @@ static const uint16_t K_MASK_MODULE = (1u << 0) | (1u << 4);
 
 enum LineTestResult { LT_OK = 0, LT_STUCK_LOW = 1, LT_NO_LOOP = 2 };
 
+// Rezultatul autotestului interfetei (KTEST), fara ECU: se poate face si cu interfata pe banc (12 V
+// de la o sursa) sau legata la scuter cu contactul pus.
+struct KSelfTest {
+  uint8_t idle;   // 1 = linia K sta HIGH in repaus (12 V pe VS + rezistorul de 510 ohm)
+  uint8_t loop;   // 1 = TX LOW coboara linia si se vede pe RX (TX -> L9637D -> K -> RX)
+  uint8_t rel;    // 1 = linia revine HIGH dupa eliberarea TX
+  uint8_t n;      // octeti trimisi la viteza liniei (UART 8N1)
+  uint8_t ok;     // octeti intorsi identic (ecoul L9637D)
+  int16_t first;  // indexul primului octet gresit sau lipsa (-1 = niciunul)
+  uint8_t sent;   // octetul trimis la prima greseala
+  int16_t got;    // ce s-a primit in locul lui (-1 = nimic)
+};
+
 class KLine : public IDiagTransport {
  public:
   KLine(IByteLink& link, IClock& clk);
@@ -48,6 +61,10 @@ class KLine : public IDiagTransport {
   int probeAddr(uint8_t addr, bool slow, ModuleInfo* out) override;
 
   int lineTest();
+  // Autotestul complet al interfetei (KTEST): nivelul liniei, bucla TX -> RX si ecoul unor octeti la
+  // viteza liniei. Inchide sesiunea cu ECU-ul (linia trebuie sa fie libera).
+  void selfTest(KSelfTest& t);
+  static const uint8_t SELFTEST_N = 16;
   bool checkLine(ILog& log);  // lineTest() + mesaj de depanare; false = cablaj / alimentare L9637D
   int profileIndex() const { return _connected ? _pi : -1; }
   int lastError() const { return _lastErr; }

@@ -60,6 +60,7 @@ class FakeKLine : public IByteLink {
   uint8_t absKb1 = 0xE9, absKb2 = 0x8F;
   int absStarts = 0;
   bool echo = true, stuckLow = false, noLoop = false;
+  bool garbleEcho = false;  // ecou cu un bit pierdut la fiecare al 3-lea octet (zgomot / masa proasta)
   int corruptNext = 0, busyNext = 0;
   int validFrames = 0, ignoredFrames = 0, startComms = 0, stopComms = 0, slowInits = 0;
   std::vector<std::vector<uint8_t>> requests;  // cererile primite de ECU (payload)
@@ -90,7 +91,7 @@ class FakeKLine : public IByteLink {
     uint64_t bt = byteUs(_baud);
     for (size_t i = 0; i < n; i++) {
       uint64_t end = t + bt;
-      if (echo && !noLoop && !stuckLow) push(end, d[i]);
+      if (echo && !noLoop && !stuckLow) push(end, garbleEcho && (++_echoN % 3 == 0) ? (uint8_t)(d[i] ^ 0x08) : d[i]);
       ecuRx(d[i], t, end);
       t = end;
     }
@@ -493,6 +494,7 @@ class FakeKLine : public IByteLink {
   std::vector<RB> _tx;
   std::vector<uint8_t> _ecuBuf;
   uint64_t _lastByteEnd = 0, _frameStart = 0, _lastEcuTx = 0;
+  uint32_t _echoN = 0;
   bool _tooFast = false;
   uint64_t _wakeAt = 0;
   bool _slowPending = false;

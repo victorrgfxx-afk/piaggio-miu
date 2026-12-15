@@ -3,7 +3,7 @@ import { Gauge } from '../gauge.js';
 import { icon } from '../icons.js';
 import { FLAGS, srcLabel } from '../metrics.js';
 import { fmt } from '../util.js';
-import { linkState, mval, pct, refs, setBar, setVal } from './common.js';
+import { atIdle, linkState, mval, pct, refs, setBar, setVal } from './common.js';
 
 const arrow = icon('arrow', 15, 1.9);
 
@@ -29,17 +29,6 @@ const TILES = [
   ['hours', 'Ore motor', 'clock', 'h'],
   ['starts', 'Porniri', 'key', ''],
 ];
-
-// Turatia "la ralanti": clapeta inchisa (bit MIU sau sub 2 %) si sub tinta + 700 rot/min.
-function atIdle(model) {
-  const rpm = mval(model, 'rpm').v;
-  const sp = mval(model, 'rpmIdleSp').v;
-  if (rpm === null || sp === null || rpm < 300) return false;
-  const closed = model.flag('fClosed');
-  const tps = mval(model, 'tpsPct').v;
-  const isClosed = closed && !closed.stale ? closed.v === 1 : tps !== null ? tps < 2 : false;
-  return isClosed && rpm < sp + 700;
-}
 
 export default {
   id: 'panou',

@@ -65,6 +65,7 @@ function crankSvg(r) {
 export default {
   id: 'moto',
   label: 'Motocicletă',
+  tab: 'Moto',
   icon: 'scooter',
   section: 'diag',
   eyebrow: 'Toată motocicleta',

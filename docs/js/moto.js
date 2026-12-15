@@ -2,7 +2,7 @@
 // (scanare MODSCAN, apoi CONNECT @xx + identificare + erori), diagnoza completa cap-coada si raportul.
 // Pe linia K e o singura sesiune odata: cat lucram cu alt modul, valorile live ale motorului se opresc;
 // la final (sau la iesirea din pagina) aplicatia revine la motor. Fara DOM (ruleaza si in testele Node).
-import { kwpStatus, obdCode, obdText } from './dtc.js';
+import { explain, kwpStatus, obdCode } from './dtc.js';
 import { ELEC_STEPS, fmtV } from './electrical.js';
 import { Emitter } from './util.js';
 
@@ -282,10 +282,10 @@ function dtcLines(rec, lampLabel) {
   const out = [`    erori: ${rec.list.length}`];
   for (const x of rec.list) {
     const code = obdCode(x.c);
-    const t = obdText(code);
     const s = x.s !== undefined && x.s !== null && rec.st !== false ? kwpStatus(parseInt(x.s, 16)) : null;
+    const e = explain(code, s);
     const st = s ? ` — ${s.text}${s.mil ? `, ${lampLabel}` : ''}` : '';
-    out.push(`      ${code}  ${t.text || ''}${st}`);
+    out.push(`      ${code}  ${e.text || ''}${st}${e.ride && e.now ? ` · ${e.ride.label}` : ''}`);
   }
   return out;
 }

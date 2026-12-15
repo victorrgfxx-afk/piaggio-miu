@@ -22,7 +22,11 @@ const readDtc = (h, cmd) => {
 test('demo: conectare -> identificare -> profilul simulatorului -> citire ciclica', async () => {
   const h = await startMiu({ settings: { adc: { mode: 'ntc' } } });
   assert.ok(h.until(() => h.model.st.s === 'polling' && fresh(h, 'rpm') !== null, 20000), 'nu a ajuns la citire');
-  assert.deepEqual(h.sent.slice(0, 4), ['HELLO', 'CONNECT S', 'INFO', 'POLL L=01,02 l=03 A=1']);
+  // interfata 1.2+: intai autotestul (linia K, L9637D, ecoul), apoi calculatorul
+  assert.deepEqual(h.sent.slice(0, 5), ['HELLO', 'KTEST', 'CONNECT S', 'INFO', 'POLL L=01,02 l=03 A=1']);
+  assert.equal(h.model.dev.ktest, true);
+  assert.equal(h.model.ktest.ok, 16);
+  assert.equal(h.model.ktest.demo, true);
   assert.equal(h.model.profile.id, 'sim');
   assert.match(h.model.ecu.text, /MIU-SIM/);
   assert.equal(h.model.st.kwp, true);
@@ -193,4 +197,73 @@ test('asistent: fara date (nimic citit) -> eroare clara, nu candidati inventati'
   assert.equal(wz.state, 'error');
   assert.match(wz.error, /Nu am primit/);
   assert.equal(h.session.learn, false);
+});
+
+test('autotestul interfetei: trecut, cazuri de defect (fara 12 V, ecou gresit) si reconectarea dupa test', async () => {
+  const { ktestVerdict } = await import('../../docs/js/ktest.js');
+  const h = await startMiu();
+  const notices = [];
+  const verdicts = [];
+  h.session.on('notice', (lvl, txt) => notices.push([lvl, txt]));
+  h.session.on('ktest', (v) => verdicts.push(v));
+  assert.ok(h.until(() => h.model.st.s === 'polling', 20000));
+  // pornit manual in timpul citirii: inchide sesiunea, apoi reconecteaza singur
+  const n0 = h.sent.length;
+  h.session.ktest();
+  assert.ok(h.until(() => verdicts.length === 1, 5000));
+  assert.equal(verdicts[0].ok, true);
+  assert.equal(verdicts[0].level, 'ok');
+  assert.equal(verdicts[0].title, 'Interfața funcționează');
+  assert.deepEqual(verdicts[0].items.map((x) => x.id), ['vbat', 'idle', 'loop', 'rel', 'echo']); // in demo divizorul e mereu "montat"
+  assert.match(verdicts[0].items[0].value, /^1[234],\d V$/); // motorul simulat merge: 12,6–14 V
+  assert.ok(h.until(() => h.model.st.s === 'polling', 20000), 'nu a reluat citirea');
+  assert.deepEqual(h.sent.slice(n0, n0 + 2), ['KTEST', 'CONNECT S']);
+  // fara 12 V: testul cade, aplicatia NU incearca MIU-ul si spune ce sa verifici
+  h.send('SIM kt=1');
+  h.run(50);
+  const n1 = h.sent.length;
+  h.session.ktest();
+  assert.ok(h.until(() => verdicts.length === 2, 5000));
+  h.run(3000);
+  assert.equal(verdicts[1].ok, false);
+  // cu divizorul de tensiune (in demo e mereu), primul pas spune direct cauza: nu ajung 12 V
+  assert.equal(verdicts[1].first.id, 'vbat');
+  assert.match(verdicts[1].text, /Nu ajung 12 V/);
+  assert.match(verdicts[1].items.find((i) => i.id === 'idle').fix, /lipsesc cei 12 V/);
+  assert.ok(!h.sent.slice(n1).some((c) => c.startsWith('CONNECT')), 'a incercat MIU-ul cu interfata defecta');
+  assert.equal(h.model.st.s, 'idle');
+  assert.match(notices.at(-1)[1], /^Nu ajung 12 V la interfață\. /);
+  // fara divizor (fara tensiune masurata): linia K jos -> VS, rezistorul de 510 ohm sau K la masa
+  const v = ktestVerdict({ ...h.model.ktest, vb: undefined });
+  assert.equal(v.first.id, 'idle');
+  assert.match(v.text, /510 Ω/);
+  // ecou gresit (zgomot / masa)
+  h.send('SIM kt=3');
+  h.run(50);
+  h.session.ktest({ reconnect: true });
+  assert.ok(h.until(() => verdicts.length === 3, 5000));
+  assert.equal(verdicts[2].first.id, 'echo');
+  assert.match(verdicts[2].items.at(-1).value, /11 din 16/);
+  assert.match(verdicts[2].text, /0xF0 → 0xF8/);
+  // reparat: testul trece si conectarea la MIU porneste singura
+  h.send('SIM kt=0');
+  h.run(50);
+  h.session.ktest({ reconnect: true });
+  assert.ok(h.until(() => verdicts.length === 4, 5000));
+  assert.equal(verdicts[3].ok, true);
+  assert.ok(h.until(() => h.model.st.s === 'polling', 30000), 'nu s-a reconectat dupa reparare');
+  // alimentare slaba (avertisment, nu blocheaza)
+  const w = ktestVerdict({ idle: 1, loop: 1, rel: 1, n: 16, ok: 16, first: -1, vb: 900, baud: 10400 }, { on: true, ratio: 11, cal: 1 });
+  assert.equal(w.ok, true);
+  assert.equal(w.level, 'warn');
+  assert.match(w.items[0].value, /9,9 V/);
+  // TX nu ajunge pe linie
+  const x = ktestVerdict({ idle: 1, loop: 0, rel: 0, n: 0, ok: 0, first: -1 });
+  assert.equal(x.first.id, 'loop');
+  assert.match(x.text, /GPIO17/);
+  assert.equal(x.items.find((i) => i.id === 'echo').skip, true);
+  // RX pe alt pin: bucla pe pin merge, UART-ul nu primeste nimic
+  const y = ktestVerdict({ idle: 1, loop: 1, rel: 1, n: 16, ok: 0, first: 0, sent: '55' });
+  assert.match(y.text, /GPIO16/);
+  for (const l of h.lines) JSON.parse(l);
 });

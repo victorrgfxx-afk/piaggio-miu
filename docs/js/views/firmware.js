@@ -1,5 +1,6 @@
 import { icon } from '../icons.js';
 import { esc } from '../util.js';
+import { APP_VERSION } from '../version.js';
 
 const EWT = 'https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module';
 
@@ -29,9 +30,9 @@ export default {
           <li><i>Library Manager</i> → instalează <b>NimBLE-Arduino</b> (2.x).</li>
           <li>Deschide <span class="code">firmware/PiaggioMIU/PiaggioMIU.ino</span> din proiect.</li>
           <li>Placa: <b>ESP32 Dev Module</b>; Partition Scheme: <b>Default</b> (sau „Huge APP” dacă nu încape).</li>
-          <li>Upload. În Serial Monitor (115200) apare <span class="code">PiaggioMIU 1.0.0 pornit</span>.</li>
+          <li>Upload. În Serial Monitor (115200) apare <span class="code">PiaggioMIU ${esc(APP_VERSION)} pornit</span>.</li>
         </ol>
-        <p class="card-sub">Pinii (K-line RX/TX = GPIO16/17, ADC = GPIO34, LED = GPIO2) se schimbă în <span class="code">config.h</span>.</p>
+        <p class="card-sub">Pinii (K-line RX/TX = GPIO16/17, senzor ulei = GPIO34, baterie = GPIO35, LED = GPIO2) se schimbă în <span class="code">config.h</span>.</p>
       </article>
     </div>`;
     const host = root.querySelector('[data-ewt]');

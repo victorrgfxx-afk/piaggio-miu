@@ -1,6 +1,7 @@
 // Logica de sesiune, fara DOM (ruleaza la fel in pagina si in testele Node):
 //   HELLO -> CONNECT -> identificare (INFO) -> alegerea profilului MIU -> [ECU necunoscut: descoperire
 //   automata a identificatorilor 21 xx (SCAN L) + profil nou] -> citire ciclica (POLL) -> erori (DTC).
+import { ktestVerdict } from './ktest.js';
 import { autoProfile, findProfile } from './profiles.js';
 import { planPoll } from './planner.js';
 import { Emitter } from './util.js';
@@ -36,7 +37,34 @@ export class Session extends Emitter {
     this.dtcAuto = false;
     this.demo = false;
     this.wrongDev = null; // numele altei interfete, daca s-a conectat una gresita
+    this._ktestThen = null; // dupa autotestul interfetei: 'connect' = conectare la MIU daca a trecut
     this._clearTimers();
+  }
+
+  // Autotestul interfetei (firmware 1.2+). Inchide sesiunea cu MIU-ul; daca citirea era pornita sau
+  // `reconnect`, la final (si doar daca testul a trecut) reconectam.
+  ktest({ reconnect } = {}) {
+    const again = reconnect ?? (this.pollWanted || this.model.connected());
+    this._ktestThen = again ? 'connect' : null;
+    if (this._retryT) this.cancel(this._retryT);
+    this._retryT = null;
+    return this.send('KTEST');
+  }
+
+  _onKtest(m) {
+    const then = this._ktestThen;
+    this._ktestThen = null;
+    const v = ktestVerdict(m, this.settings.vbat && this.settings.vbat.on ? this.settings.vbat : null);
+    this.emit('ktest', v);
+    if (!v) return;
+    if (!v.ok) {
+      this.emit('notice', 'bad', `${v.title}. ${v.text}`);
+      return;
+    }
+    if (then === 'connect') {
+      this.identDone = false;
+      this.send(this.connectCmd()).catch(() => {});
+    }
   }
 
   _clearTimers() {
@@ -196,6 +224,7 @@ export class Session extends Emitter {
     if (this.wrongDev) return; // alta interfata: nu reactionam la mesajele ei
     if (m.m && m.t !== 'st') return; // raspunsurile altor module (CONNECT @xx) nu privesc motorul
     if (m.t === 'cfg') this._syncCfg(m);
+    if (m.t === 'ktest') return this._onKtest(m);
     if (m.t === 'st') this._onState(m);
     else if (m.t === 'infod') this._onIdent();
     else if (m.t === 'scand' && this.phase === 'discover') this._afterDiscover(m);
@@ -258,7 +287,9 @@ export class Session extends Emitter {
       this.greeted = true;
       if (s === 'idle' || s === 'error' || s === 'lost') {
         this.identDone = false;
-        this.send(this.connectCmd()).catch(() => {});
+        // interfata noua (firmware 1.2+): intai autotestul (linia K, L9637D, ecoul), apoi MIU-ul
+        if (this.model.dev.ktest && this.settings.autoKtest !== false) this.ktest({ reconnect: true }).catch(() => {});
+        else this.send(this.connectCmd()).catch(() => {});
         return;
       }
       if (s === 'connected' || s === 'polling') {

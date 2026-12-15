@@ -17,6 +17,10 @@ export const DEFAULTS = {
   autoScan: true, // ECU necunoscut: cauta singur identificatorii 21 xx la prima conectare
   wake: true,
   redline: 8500,
+  paint: 'menta', // culoarea bordului (caroseria din spatele ceasului)
+  speedMax: 140, // capatul scalei vitezometrului, km/h
+  tempWarn: null, // °C: martorul de temperatura se aprinde si peste acest prag (din manualul modelului)
+  gps: false, // viteza din GPS-ul telefonului (doar daca MIU nu o da)
   charts: ['rpm', 'tps', 'inj', 'lambda', 'temps', 'adv'],
   pins: [],
   vehicle: { name: 'Piaggio', engine: 'Magneti Marelli MIU' },

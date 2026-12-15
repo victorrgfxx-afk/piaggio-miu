@@ -1,6 +1,7 @@
 // Ajutoare comune paginilor.
+import { icon } from '../icons.js';
 import { METRICS } from '../metrics.js';
-import { fmt } from '../util.js';
+import { esc, fmt } from '../util.js';
 
 export function refs(root) {
   const r = {};
@@ -36,10 +37,35 @@ export function setBar(el, p) {
   if (el.style.width !== w) el.style.width = w;
 }
 
+// Turatia "la ralanti": clapeta inchisa (bit MIU sau sub 2 %) si sub tinta + 700 rot/min.
+export function atIdle(model) {
+  const rpm = mval(model, 'rpm').v;
+  const sp = mval(model, 'rpmIdleSp').v;
+  if (rpm === null || sp === null || rpm < 300) return false;
+  const closed = model.flag('fClosed');
+  const tps = mval(model, 'tpsPct').v;
+  const isClosed = closed && !closed.stale ? closed.v === 1 : tps !== null ? tps < 2 : false;
+  return isClosed && rpm < sp + 700;
+}
+
 export function linkState(ctx) {
   const L = ctx.link;
   const s = ctx.model.st.s;
   if (!L) return 'off';
   if (L.state !== 'open') return 'opening';
   return s;
+}
+
+// Pasii autotestului interfetei (ktestVerdict): ✓ / ✕ / ! / — cu valoarea masurata si, la primul pas
+// care nu trece, ce trebuie verificat.
+export function ktestList(v) {
+  if (!v) return '';
+  return `<ul class="kt">${v.items
+    .map((x) => {
+      const st = x.skip ? 'skip' : x.warn ? 'warn' : x.ok ? 'ok' : 'bad';
+      const ic = st === 'ok' ? icon('check', 14, 2.4) : st === 'bad' ? icon('x', 14, 2.4) : st === 'warn' ? icon('alert', 14, 2) : '—';
+      const fix = (st === 'bad' || st === 'warn') && x.fix ? `<p>${esc(x.fix)}</p>` : '';
+      return `<li class="${st}"><span class="kt-i">${ic}</span><div><div class="kt-h"><b>${esc(x.label)}</b><span class="num">${esc(x.value)}</span></div>${fix}</div></li>`;
+    })
+    .join('')}</ul>`;
 }

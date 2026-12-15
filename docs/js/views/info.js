@@ -1,6 +1,8 @@
 import { icon } from '../icons.js';
+import { ktestVerdict } from '../ktest.js';
 import { PIDS, pidHex } from '../obd.js';
-import { asciiOf, esc, hexToBytes } from '../util.js';
+import { asciiOf, esc, hexToBytes, timeStr } from '../util.js';
+import { ktestList } from './common.js';
 
 // Optiunile 1A xx din KWP2000 (ISO 14230-3 / SSF 14230-3); aceleasi nume ca identificatorii UDS F187…F19D.
 const OPT = {
@@ -41,6 +43,7 @@ export default {
   mount(root, ctx) {
     const { model } = ctx;
     root.innerHTML = `<div class="grid">
+      <article class="card s12" data-ktcard><div class="card-h"><div><span class="card-t">Autotestul interfeței</span><div class="card-sub">Fără calculator: linia K, transceiverul L9637D, ecoul la viteza liniei și alimentarea. Rulează singur la fiecare conectare.</div></div><button class="btn sm dark" data-kt>${icon('refresh', 14)} Testează interfața</button></div><div data-ktres style="margin-top:12px"></div></article>
       <article class="card s6"><div class="card-h"><span class="card-t">Legătură</span><button class="btn sm dark" data-read>${icon('refresh', 14)} Identifică din nou</button></div><dl class="kv" data-link style="margin-top:14px"></dl></article>
       <article class="card s6"><div class="card-h"><span class="card-t">Identificare MIU (1A xx)</span></div><div data-ident style="margin-top:14px"></div></article>
       <article class="card s6"><div class="card-h"><span class="card-t">Profil</span><a class="btn sm" href="#/invatare">${icon('learn', 13)} Învățare</a></div><dl class="kv" data-prof style="margin-top:14px"></dl></article>
@@ -48,11 +51,26 @@ export default {
     </div>`;
     const $ = (s) => root.querySelector(s);
     $('[data-read]').addEventListener('click', () => ctx.send('INFO').catch((e) => ctx.toast(e.message, 'bad')));
+    $('[data-kt]').addEventListener('click', () => ctx.session.ktest().catch((e) => ctx.toast(e.message, 'bad')));
+    let lastKt = '';
 
     let last = '';
     const update = () => {
       const m = model;
       const L = ctx.link;
+      // autotestul interfetei
+      const kv0 = m.ktest ? ktestVerdict(m.ktest, ctx.settings.vbat && ctx.settings.vbat.on ? ctx.settings.vbat : null) : null;
+      const ktOn = !!(L && L.state === 'open' && m.dev && m.dev.ktest);
+      const busy = ['connecting', 'scanning', 'info', 'modscan', 'vcap'].includes(m.st.s);
+      const ktHtml = kv0
+        ? `<div class="note ${kv0.level}">${icon(kv0.ok ? (kv0.level === 'warn' ? 'alert' : 'check') : 'alert', 16)}<div><b>${esc(kv0.title)}${kv0.demo ? ' (simulat în demo)' : ''}</b><br>${esc(kv0.text)}</div></div>${ktestList(kv0)}<p class="card-sub" style="margin-top:8px">Ultimul test: ${timeStr(new Date(m.ktest.time))}. Testul oprește legătura cu MIU câteva secunde, apoi reconectează singur.</p>`
+        : `<div class="empty"><b>${L ? (m.dev && !m.dev.ktest ? 'Firmware vechi' : 'Încă netestată') : 'Neconectată'}</b>${L ? (m.dev && !m.dev.ktest ? `Autotestul are nevoie de firmware ${'1.2'} sau mai nou: actualizează din pagina Firmware.` : 'Apasă „Testează interfața”.') : 'Conectează interfața prin Bluetooth sau USB (sau pornește demo-ul).'}</div>`;
+      const ktKey = `${ktHtml}|${ktOn}|${busy}`;
+      if (ktKey !== lastKt) {
+        lastKt = ktKey;
+        $('[data-ktres]').innerHTML = ktHtml;
+        $('[data-kt]').disabled = !ktOn || busy;
+      }
       const kb = m.ecu.kb;
       const prof = m.cfg && kb && kb.kp >= 0 && m.cfg.profiles ? m.cfg.profiles[kb.kp] : null;
       const kv = [
