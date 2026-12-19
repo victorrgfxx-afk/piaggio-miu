@@ -62,7 +62,7 @@ export class Model extends Emitter {
     this.mods = new Map(); // "28" -> modul (prezenta la scanare, identificare, erori)
     this.modscan = { running: false, from: null, to: null, n: 0, done: 0, cur: null, found: 0, abort: false, err: null, init: 'fast', at: 0, end: 0 };
     this.engineAddr = null; // adresa calculatorului de motor (din sesiunile cu el)
-    this.vbat = null; // {mv, ms, at}: tensiunea pe GPIO35 (mV pe pin; V = mV x raport divizor)
+    this.vbat = null; // {mv, ms, at}: tensiunea pe pinul divizorului (mV pe pin; V = mV x raport divizor)
     this.vcap = null; // ultima captura rapida (pornirea)
     this.ktest = null; // ultimul autotest al interfetei (KTEST)
     this.gps = null; // {kmh, acc, at}: viteza din GPS-ul telefonului (gps.js)
@@ -98,7 +98,7 @@ export class Model extends Emitter {
     if (typeof m.ms === 'number') this.lastMs = m.ms;
     switch (m.t) {
       case 'hello':
-        this.dev = { fw: m.fw, dev: m.dev, proto: m.proto, demo: !!m.demo, sim: !!m.sim, adc: !!m.adc, mods: !!m.mods, vbat: !!m.vbat, ktest: !!m.ktest };
+        this.dev = { fw: m.fw, dev: m.dev, board: typeof m.board === 'string' ? m.board : '', proto: m.proto, demo: !!m.demo, sim: !!m.sim, adc: !!m.adc, mods: !!m.mods, vbat: !!m.vbat, ktest: !!m.ktest };
         break;
       case 'cfg':
         this.cfg = m;

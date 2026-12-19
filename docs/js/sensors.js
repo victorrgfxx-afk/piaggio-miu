@@ -1,6 +1,6 @@
-// Senzorul propriu pe intrarea analogica a ESP32 (GPIO34), de regula pentru temperatura uleiului.
-// Montaj recomandat (vezi Ajutor): termistor NTC intre GPIO34 si masa, rezistenta de polarizare
-// intre 3,3 V si GPIO34. Tensiunea masurata: V = Vref * R / (R + Rp)  =>  R = Rp * V / (Vref - V).
+// Senzorul propriu pe intrarea analogica a placii (A0 pe Nano ESP32, GPIO34 pe DevKit), de regula pentru uleiul motorului.
+// Montaj recomandat (vezi Ajutor): termistor NTC intre pinul senzorului si masa, rezistenta de polarizare
+// intre 3,3 V si acelasi pin. Tensiunea masurata: V = Vref * R / (R + Rp)  =>  R = Rp * V / (Vref - V).
 // Temperatura din ecuatia Beta: 1/T = 1/T25 + ln(R/R25) / B   (T in kelvin).
 
 export const ADC_DEFAULTS = { mode: 'none', r25: 10000, beta: 3950, rp: 2200, vref: 3300, a: 0.1, b: 0, off: 0 };
@@ -35,7 +35,7 @@ export function adcValue(mv, c) {
   return null;
 }
 
-// Tensiunea bateriei pe GPIO35: divizor 100 kOhm (spre +12 V) / 10 kOhm (spre masa), raport 11.
+// Tensiunea bateriei pe A1 (Nano ESP32) / GPIO35 (DevKit): divizor 100 kOhm (spre +12 V) / 10 kOhm (spre masa), raport 11.
 // cal = corectia fata de un multimetru la bornele bateriei (V multimetru / V aplicatie, de obicei 0,97–1,03).
 export const VBAT_DEFAULTS = { on: false, ratio: 11, cal: 1 };
 

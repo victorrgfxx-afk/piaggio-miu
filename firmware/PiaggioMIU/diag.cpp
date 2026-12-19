@@ -281,7 +281,7 @@ void Diag::command(const char* line) {
 
 void Diag::cmdHello() {
   Json j(_jb, sizeof _jb);
-  j.begin().str("t", "hello").str("fw", FW_VERSION).str("dev", DEVICE_NAME).num("proto", 1);
+  j.begin().str("t", "hello").str("fw", FW_VERSION).str("dev", DEVICE_NAME).str("board", BOARD_NAME).num("proto", 1);
   j.boolean("demo", _demo).boolean("sim", _l.sim != nullptr).boolean("adc", _adc != nullptr);
   j.boolean("mods", true).boolean("vbat", _vbat != nullptr).boolean("ktest", true);
   j.end();

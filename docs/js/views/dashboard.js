@@ -4,6 +4,7 @@ import { icon } from '../icons.js';
 import { FLAGS, srcLabel } from '../metrics.js';
 import { fmt } from '../util.js';
 import { atIdle, linkState, mval, pct, refs, setBar, setVal } from './common.js';
+import { board } from '../board.js';
 
 const arrow = icon('arrow', 15, 1.9);
 
@@ -248,7 +249,7 @@ export default {
       r['oil-s'].textContent =
         oil.v === null
           ? adcOn
-            ? 'senzor extern: fără semnal (verifică firul la GPIO34)'
+            ? `senzor extern: fără semnal (verifică firul la ${board().oil})`
             : 'MIU nu o raportează — senzor NTC pe ESP32, vezi Ajutor'
           : `${srcLabel(oil.src) === 'ADC' ? 'senzor propriu (NTC)' : srcLabel(oil.src)}${eng.v !== null ? ` · motor ${eng.txt} °C` : ''}`;
       setBar(r['oil-b'], pct(oil.v, -20, 150));

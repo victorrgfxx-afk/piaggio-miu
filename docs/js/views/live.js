@@ -6,6 +6,7 @@ import { PIDS, pidHex } from '../obd.js';
 import { srcChip } from '../ui.js';
 import { bytesToHex, esc, fmt } from '../util.js';
 import { setVal } from './common.js';
+import { board } from '../board.js';
 
 export function srcText(model, s) {
   if (!s) return '';
@@ -23,8 +24,8 @@ export function srcText(model, s) {
     return r ? `din unghiul clapetei · ${r.confirmed ? 'interval din profil' : 'interval învățat din mers'}` : 'din unghiul clapetei';
   }
   if (s.calc === 'duty') return 'din timpul de injecție și turație';
-  if (s.adc) return 'senzor propriu · GPIO34';
-  if (s.adcRaw) return 'GPIO34';
+  if (s.adc) return `senzor propriu · ${board().oil}`;
+  if (s.adcRaw) return board().oil;
   return '';
 }
 

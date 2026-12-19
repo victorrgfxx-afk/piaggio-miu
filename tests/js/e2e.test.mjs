@@ -260,10 +260,10 @@ test('autotestul interfetei: trecut, cazuri de defect (fara 12 V, ecou gresit) s
   // TX nu ajunge pe linie
   const x = ktestVerdict({ idle: 1, loop: 0, rel: 0, n: 0, ok: 0, first: -1 });
   assert.equal(x.first.id, 'loop');
-  assert.match(x.text, /GPIO17/);
+  assert.match(x.text, /D3 → L9637D pin 4/); // placa implicita: Arduino Nano ESP32 (pinii pe DevKit: board.test.mjs)
   assert.equal(x.items.find((i) => i.id === 'echo').skip, true);
   // RX pe alt pin: bucla pe pin merge, UART-ul nu primeste nimic
   const y = ktestVerdict({ idle: 1, loop: 1, rel: 1, n: 16, ok: 0, first: 0, sent: '55' });
-  assert.match(y.text, /GPIO16/);
+  assert.match(y.text, /la D2 \(Arduino Nano ESP32\)/);
   for (const l of h.lines) JSON.parse(l);
 });

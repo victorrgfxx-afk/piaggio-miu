@@ -1,5 +1,5 @@
 // Testul instalatiei electrice: bateria (in repaus si la pornire) si incarcarea (regulator / stator), din
-// tensiunea masurata de interfata pe GPIO35 (divizor 100 k / 10 k de pe +12 V al mufei de diagnoza).
+// tensiunea masurata de interfata pe A1 / GPIO35 (divizor 100 k / 10 k de pe +12 V al mufei de diagnoza).
 // Pragurile si sursele lor sunt mai jos; verdictele sunt orientative: un multimetru la bornele bateriei si
 // manualul de service al modelului raman referinta. Fara DOM (ruleaza si in testele Node).
 import { Emitter } from './util.js';

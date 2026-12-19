@@ -129,6 +129,15 @@ export class BleLink extends BaseLink {
 }
 
 // ------------------------------------------------------------------ USB serial
+// Semnalele DTR / RTS dupa deschiderea portului. Arduino Nano ESP32 (USB nativ, VID 0x2341) trimite
+// prin TinyUSB doar cat DTR e activ, deci le lasam active, ca Serial Monitor-ul Arduino. DevKit-urile
+// ESP32 (CP210x / CH340) au reset automat pe DTR / RTS: acolo le eliberam, ca placa sa ruleze normal.
+export const ARDUINO_VID = 0x2341;
+export function usbSignals(info) {
+  const on = !!(info && info.usbVendorId === ARDUINO_VID);
+  return { dataTerminalReady: on, requestToSend: on };
+}
+
 export class SerialLink extends BaseLink {
   constructor() {
     super('serial');
@@ -152,13 +161,12 @@ export class SerialLink extends BaseLink {
       if (e && e.name === 'NotFoundError') throw new Error('Niciun port selectat.');
       throw e;
     }
-    // DevKit-urile ESP32 au reset automat pe DTR/RTS: le eliberam ca placa sa ruleze normal.
+    const info = this.port.getInfo ? this.port.getInfo() : {};
     try {
-      await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
+      await this.port.setSignals(usbSignals(info));
     } catch {
       /* unele drivere nu suporta */
     }
-    const info = this.port.getInfo ? this.port.getInfo() : {};
     this.label = info.usbVendorId ? `USB ${info.usbVendorId.toString(16)}:${(info.usbProductId || 0).toString(16)}` : 'USB serial';
     this.writer = this.port.writable.getWriter();
     this._set('open');

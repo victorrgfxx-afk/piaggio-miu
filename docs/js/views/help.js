@@ -1,9 +1,12 @@
+import { board } from '../board.js';
 import { icon } from '../icons.js';
+import { esc } from '../util.js';
 
-// Schema completa: mufa scuterului -> cablu Fiat 3 pini -> mufa OBD2 tata -> F1, D1, buck, J1 -> ESP32 + L9637D
-// (+ optional: NTC pe GPIO34, divizorul R3 / R4 / C4 pentru tensiunea bateriei pe GPIO35).
+// Schema completa: mufa scuterului -> cablu Fiat 3 pini -> mufa OBD2 tata -> F1, D1, buck, J1 -> placa ESP32 + L9637D
+// (+ optional: NTC pe A0 / GPIO34, divizorul R3 / R4 / C4 pentru tensiunea bateriei pe A1 / GPIO35).
+// Etichetele pinilor vin din placa aleasa (board.js): Arduino Nano ESP32 sau ESP32 DevKit.
 // Pinii L9637D sunt in ordinea fizica a capsulei SO-8 (1-4 pe stanga, 8-5 pe dreapta).
-const WIRING = `<svg viewBox="0 0 1170 596" role="img" aria-label="Schema completă de conectare: mufa scuterului, cablul Fiat 3 pini, mufa OBD2, siguranța, dioda, convertorul 12 V la 5 V, ESP32, L9637D, senzorul NTC opțional și divizorul opțional pentru tensiunea bateriei" style="display:block;width:100%;height:auto;font-family:Inter,system-ui,sans-serif">
+const wiring = (b) => `<svg viewBox="0 0 1170 596" role="img" aria-label="Schema completă de conectare: mufa scuterului, cablul Fiat 3 pini, mufa OBD2, siguranța, dioda, convertorul 12 V la ${b.pwrV}, ${b.name}, L9637D, senzorul NTC opțional și divizorul opțional pentru tensiunea bateriei" style="display:block;width:100%;height:auto;font-family:Inter,system-ui,sans-serif">
   <style>
     .wz-bx{fill:var(--card-a);stroke:var(--ink-3);stroke-width:1.4}
     .wz-bx2{fill:var(--card-b);stroke:var(--ink-3);stroke-width:1.4}
@@ -23,19 +26,19 @@ const WIRING = `<svg viewBox="0 0 1170 596" role="img" aria-label="Schema comple
 
   <!-- legenda -->
   <path class="wz-12" d="M250 14 H268"/><text class="wz-x" x="274" y="18">+12 V</text>
-  <path class="wz-5" d="M318 14 H336"/><text class="wz-x" x="342" y="18">5 V</text>
-  <path class="wz-33" d="M374 14 H392"/><text class="wz-x" x="398" y="18">3,3 V</text>
-  <path class="wz-k" d="M440 14 H458"/><text class="wz-x" x="464" y="18">linia K</text>
-  <path class="wz-g" d="M512 14 H530"/><text class="wz-x" x="536" y="18">masă</text>
-  <path class="wz-sg" d="M574 14 H592"/><text class="wz-x" x="598" y="18">semnal</text>
-  <circle class="wz-f" cx="650" cy="14" r="3.2"/><text class="wz-x" x="658" y="18">legătură</text>
-  <path class="wz-c" d="M712 10 L720 18 M712 18 L720 10"/><text class="wz-x" x="726" y="18">neconectat</text>
+  <path class="wz-5" d="M318 14 H336"/><text class="wz-x" x="342" y="18">${b.pwrV}</text>
+  <path class="wz-33" d="M386 14 H404"/><text class="wz-x" x="410" y="18">3,3 V</text>
+  <path class="wz-k" d="M452 14 H470"/><text class="wz-x" x="476" y="18">linia K</text>
+  <path class="wz-g" d="M524 14 H542"/><text class="wz-x" x="548" y="18">masă</text>
+  <path class="wz-sg" d="M586 14 H604"/><text class="wz-x" x="610" y="18">semnal</text>
+  <circle class="wz-f" cx="662" cy="14" r="3.2"/><text class="wz-x" x="670" y="18">legătură</text>
+  <path class="wz-c" d="M724 10 L732 18 M724 18 L732 10"/><text class="wz-x" x="738" y="18">neconectat</text>
 
-  <!-- convertorul 12 V -> 5 V -->
+  <!-- convertorul 12 V -> 7,5 V (Nano ESP32, pe VIN) sau 5 V (DevKit, pe 5V) -->
   <rect class="wz-bx" x="40" y="30" width="190" height="106" rx="14"/>
   <text class="wz-t" x="54" y="54">Buck LM2596</text>
-  <text class="wz-x" x="54" y="72">12 V → 5,0 V</text>
-  <text class="wz-x" x="54" y="88">reglat la 5,0 V</text>
+  <text class="wz-x" x="54" y="72">12 V → ${b.pwrV}</text>
+  <text class="wz-x" x="54" y="88">reglat la ${b.pwrV}</text>
   <text class="wz-x" x="54" y="104">înainte de ESP32</text>
   <text class="wz-x" x="222" y="64" text-anchor="end">IN+</text>
   <text class="wz-x" x="48" y="124">IN− / OUT−</text>
@@ -64,7 +67,7 @@ const WIRING = `<svg viewBox="0 0 1170 596" role="img" aria-label="Schema comple
   <path class="wz-k" d="M700 212 V344"/>
   <text class="wz-s" x="714" y="180">R1 510 Ω</text><text class="wz-x" x="714" y="195">0,5 W (sau 2 × 1 kΩ ‖)</text>
 
-  <!-- optional: divizorul pentru tensiunea bateriei, dupa F1 si inainte de D1: R3 100 k, R4 10 k + C4 100 nF -> GPIO35 -->
+  <!-- optional: divizorul pentru tensiunea bateriei, dupa F1 si inainte de D1: R3 100 k, R4 10 k + C4 100 nF -> A1 / GPIO35 -->
   <path class="wz-12" d="M785 60 V78 H862 V96"/>
   <rect class="wz-c" x="855" y="96" width="14" height="52" rx="3"/>
   <text class="wz-s" x="848" y="116" text-anchor="end">R3 100 kΩ</text>
@@ -92,24 +95,24 @@ const WIRING = `<svg viewBox="0 0 1170 596" role="img" aria-label="Schema comple
   <path class="wz-sg" d="M430 312 H422"/><path class="wz-c" d="M414 308 L422 316 M414 316 L422 308"/>
   <path class="wz-sg" d="M580 280 H588"/><path class="wz-c" d="M588 276 L596 284 M588 284 L596 276"/>
 
-  <!-- ESP32 -->
+  <!-- placa ESP32 -->
   <rect class="wz-bx" x="30" y="190" width="200" height="330" rx="18"/>
-  <text class="wz-t" x="48" y="224">ESP32 DevKit</text><text class="wz-x" x="48" y="242">WROOM-32</text>
-  <text class="wz-s" x="170" y="208" text-anchor="middle">5V / VIN</text>
-  <text class="wz-s" x="220" y="230" text-anchor="end">GPIO35</text>
-  <text class="wz-s" x="220" y="284" text-anchor="end">GPIO16 · RX2</text>
+  <text class="wz-t" x="48" y="224">${b.name}</text><text class="wz-x" x="48" y="242">${b.chip}</text>
+  <text class="wz-s" x="170" y="208" text-anchor="middle">${b.pwr}</text>
+  <text class="wz-s" x="220" y="230" text-anchor="end">${b.lbl.bat}</text>
+  <text class="wz-s" x="220" y="284" text-anchor="end">${b.lbl.rx}</text>
   <text class="wz-s" x="220" y="348" text-anchor="end">3V3</text>
-  <text class="wz-s" x="220" y="380" text-anchor="end">GPIO17 · TX2</text>
-  <text class="wz-s" x="220" y="502" text-anchor="end">GPIO34 · D34</text>
+  <text class="wz-s" x="220" y="380" text-anchor="end">${b.lbl.tx}</text>
+  <text class="wz-s" x="220" y="502" text-anchor="end">${b.lbl.oil}</text>
   <text class="wz-s" x="90" y="510" text-anchor="middle">GND</text>
 
-  <!-- J1: 5 V spre ESP32 -->
+  <!-- J1: iesirea buck-ului spre placa -->
   <path class="wz-5" d="M170 136 V146.6 M170 169.4 V190"/>
   <circle class="wz-c" cx="170" cy="150" r="3.4"/><circle class="wz-c" cx="170" cy="166" r="3.4"/>
   <rect x="163" y="142" width="14" height="32" rx="4" style="fill:none;stroke:var(--ok);stroke-width:2"/>
   <text class="wz-s" x="186" y="156">J1</text><text class="wz-x" x="186" y="170">scos când</text><text class="wz-x" x="186" y="183">legi USB</text>
 
-  <!-- ESP32 <-> L9637D -->
+  <!-- placa <-> L9637D -->
   <path class="wz-sg" d="M230 280 H430"/><path class="wz-fs" d="M336 275 L326 280 L336 285 Z"/>
   <path class="wz-33" d="M230 344 H430"/>
   <path class="wz-sg" d="M230 376 H394 A6 6 0 0 1 406 376 H430"/><path class="wz-fs" d="M314 371 L324 376 L314 381 Z"/>
@@ -164,8 +167,8 @@ const WIRING = `<svg viewBox="0 0 1170 596" role="img" aria-label="Schema comple
   <text class="wz-x" x="1106" y="430" text-anchor="middle">ordinea pinilor:</text><text class="wz-x" x="1106" y="444" text-anchor="middle">o verifici cu</text><text class="wz-x" x="1106" y="458" text-anchor="middle">multimetrul</text>
 </svg>`;
 
-// Senzorul propriu de ulei: NTC intre GPIO34 si masa, 2,2 kOhm de la 3V3, 100 nF filtru.
-const NTC = `<svg viewBox="0 0 460 215" role="img" aria-label="Senzor NTC pe GPIO34" style="width:100%;max-width:460px;height:auto;font-family:Inter,system-ui,sans-serif">
+// Senzorul propriu de ulei: NTC intre A0 / GPIO34 si masa, 2,2 kOhm de la 3V3, 100 nF filtru.
+const ntc = (b) => `<svg viewBox="0 0 460 215" role="img" aria-label="Senzor NTC pe ${b.oil}" style="width:100%;max-width:460px;height:auto;font-family:Inter,system-ui,sans-serif">
   <style>
     .nz-bx{fill:var(--card-a);stroke:var(--ink-3);stroke-width:1.4}
     .nz-w{fill:none;stroke:var(--ink-1);stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
@@ -174,8 +177,8 @@ const NTC = `<svg viewBox="0 0 460 215" role="img" aria-label="Senzor NTC pe GPI
     .nz-jn{fill:var(--ink-1)}
   </style>
   <rect class="nz-bx" x="14" y="24" width="140" height="176" rx="16"/>
-  <text class="nz-t" x="30" y="50">ESP32</text>
-  <text class="nz-s" x="30" y="78">3V3</text><text class="nz-s" x="30" y="122">GPIO34</text><text class="nz-s" x="30" y="186">GND</text>
+  <text class="nz-t" x="30" y="50">${b.short}</text>
+  <text class="nz-s" x="30" y="78">3V3</text><text class="nz-s" x="30" y="122">${b.oil}</text><text class="nz-s" x="30" y="186">GND</text>
   <path class="nz-w" d="M154 74 H260 V84"/>
   <rect x="252" y="84" width="16" height="34" rx="3" fill="none" stroke="var(--ink-1)" stroke-width="1.6"/>
   <text class="nz-s" x="276" y="106">2,2 kΩ</text>
@@ -202,35 +205,36 @@ export default {
   sub: 'Schema completă, de la mufa scuterului la ESP32, cum verifici pinii, ce date dă MIU și ce faci dacă ceva nu merge.',
 
   mount(root) {
+    const b = board();
     root.innerHTML = `<div class="grid">
       <article class="card s12"><div class="card-t">Schema completă de conectare</div>
-        <div style="margin-top:10px;color:var(--ink-1);overflow-x:auto;-webkit-overflow-scrolling:touch"><div style="min-width:940px">${WIRING}</div></div>
-        <p class="card-sub" style="margin-top:6px">Pe telefon glisezi schema stânga–dreapta. * La unele cabluri Fiat, +12 V vine pe pinul 15 al mufei OBD2 în loc de 16: atunci folosești firul 15.</p>
+        <div style="margin-top:10px;color:var(--ink-1);overflow-x:auto;-webkit-overflow-scrolling:touch"><div style="min-width:940px">${wiring(b)}</div></div>
+        <p class="card-sub" style="margin-top:6px">Schema pentru <b>${esc(b.name)}</b> (${esc(b.chip)}); altă placă o alegi în <a href="#/setari">Setări › Conectare</a>. Pe telefon glisezi schema stânga–dreapta. * La unele cabluri Fiat, +12 V vine pe pinul 15 al mufei OBD2 în loc de 16: atunci folosești firul 15.</p>
         <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Fir</th><th>De la</th><th>La</th></tr></thead><tbody>
           <tr><td>+12 V</td><td class="mono">OBD 16*</td><td>F1 1 A → D1 1N4007<span class="card-sub" style="display:block;margin-top:2px">siguranța cât mai aproape de mufă; banda diodei spre interfață</span></td></tr>
           <tr><td>+12 V protejat</td><td>D1 (banda)</td><td>L9637D <span class="mono">7</span> (VS), R1, C2, buck IN+<span class="card-sub" style="display:block;margin-top:2px">C2 lângă pinul 7</span></td></tr>
           <tr><td>linia K</td><td class="mono">OBD 7</td><td>L9637D <span class="mono">6</span> (K), R1<span class="card-sub" style="display:block;margin-top:2px">R1 510 Ω 0,5 W între K și +12 V protejat (sau 2 × 1 kΩ în paralel)</span></td></tr>
-          <tr><td>5 V</td><td>buck OUT+</td><td>J1 → ESP32 5V / VIN<span class="card-sub" style="display:block;margin-top:2px">buck-ul reglat la 5,0 V înainte; J1 scos când ESP32 e legat la USB</span></td></tr>
-          <tr><td>3,3 V</td><td>ESP32 3V3</td><td>L9637D <span class="mono">3</span> (VCC), C1, R2<span class="card-sub" style="display:block;margin-top:2px">C1 lângă pinul 3</span></td></tr>
-          <tr><td>RX</td><td>L9637D <span class="mono">1</span> (RX)</td><td>ESP32 GPIO16<span class="card-sub" style="display:block;margin-top:2px">iese la 3,3 V, fără adaptor de nivel</span></td></tr>
-          <tr><td>TX</td><td>ESP32 GPIO17</td><td>L9637D <span class="mono">4</span> (TX)<span class="card-sub" style="display:block;margin-top:2px">nu inversa RX cu TX</span></td></tr>
-          <tr><td>masă</td><td class="mono">OBD 4 + 5</td><td>ESP32 GND, L9637D <span class="mono">5</span>, buck IN− / OUT−, C1, C2, C3, C4, R4, NTC<span class="card-sub" style="display:block;margin-top:2px">o singură masă, comună</span></td></tr>
-          <tr><td>ulei (opțional)</td><td>ESP32 GPIO34</td><td>R2 2,2 kΩ la 3V3, NTC la masă, C3 la masă<span class="card-sub" style="display:block;margin-top:2px">niciodată peste 3,3 V pe GPIO34</span></td></tr>
-          <tr><td>baterie (opțional)</td><td>între F1 și D1</td><td>R3 100 kΩ → ESP32 GPIO35; de la GPIO35 la masă R4 10 kΩ și C4 100 nF<span class="card-sub" style="display:block;margin-top:2px">înainte de diodă, ca să măsori bateria fără căderea de ≈ 0,7 V a diodei; R4 și C4 lângă ESP32</span></td></tr>
+          <tr><td>${b.pwrV}</td><td>buck OUT+</td><td>J1 → ${b.short} ${b.pwr}<span class="card-sub" style="display:block;margin-top:2px">buck-ul reglat la ${b.pwrV} înainte; J1 scos când placa e legată la USB${b.pwrNote ? `. ${b.pwrNote}` : ''}</span></td></tr>
+          <tr><td>3,3 V</td><td>${b.short} 3V3</td><td>L9637D <span class="mono">3</span> (VCC), C1, R2<span class="card-sub" style="display:block;margin-top:2px">C1 lângă pinul 3</span></td></tr>
+          <tr><td>RX</td><td>L9637D <span class="mono">1</span> (RX)</td><td>${b.short} ${b.rx}<span class="card-sub" style="display:block;margin-top:2px">iese la 3,3 V, fără adaptor de nivel</span></td></tr>
+          <tr><td>TX</td><td>${b.short} ${b.tx}</td><td>L9637D <span class="mono">4</span> (TX)<span class="card-sub" style="display:block;margin-top:2px">nu inversa RX cu TX</span></td></tr>
+          <tr><td>masă</td><td class="mono">OBD 4 + 5</td><td>${b.short} GND, L9637D <span class="mono">5</span>, buck IN− / OUT−, C1, C2, C3, C4, R4, NTC<span class="card-sub" style="display:block;margin-top:2px">o singură masă, comună</span></td></tr>
+          <tr><td>ulei (opțional)</td><td>${b.short} ${b.oil}</td><td>R2 2,2 kΩ la 3V3, NTC la masă, C3 la masă<span class="card-sub" style="display:block;margin-top:2px">niciodată peste 3,3 V pe ${b.oil}</span></td></tr>
+          <tr><td>baterie (opțional)</td><td>între F1 și D1</td><td>R3 100 kΩ → ${b.short} ${b.bat}; de la ${b.bat} la masă R4 10 kΩ și C4 100 nF<span class="card-sub" style="display:block;margin-top:2px">înainte de diodă, ca să măsori bateria fără căderea de ≈ 0,7 V a diodei; R4 și C4 lângă placă</span></td></tr>
           <tr><td>—</td><td>L9637D <span class="mono">2</span> (LO), <span class="mono">8</span> (LI)</td><td>neconectați<span class="card-sub" style="display:block;margin-top:2px">linia L nu e folosită</span></td></tr>
         </tbody></table></div>
         <div class="prose" style="margin-top:6px">
           <h3>Piese</h3>
-          <p>ESP32 DevKit (WROOM-32) · L9637D (SO-8) pe adaptor DIP-8 · R1 510 Ω 0,5 W (sau 2 × 1 kΩ) · C1, C2 100 nF · D1 1N4007 · F1 siguranță 1 A cu suport · buck 12 → 5 V cu intrare de cel puțin 28 V (de ex. LM2596) · J1 baretă cu 2 pini și jumper · cablu adaptor Fiat 3 pini → OBD2 · mufă OBD2 tată cu fire libere. Opțional, pentru ulei: NTC 10 kΩ B3950, R2 2,2 kΩ, C3 100 nF. Opțional, pentru testul bateriei și al încărcării: R3 100 kΩ și R4 10 kΩ (1 %, 0,25 W), C4 100 nF.</p>
+          <p>${b.name} (${b.chip}) · L9637D (SO-8) pe adaptor DIP-8 · R1 510 Ω 0,5 W (sau 2 × 1 kΩ) · C1, C2 100 nF · D1 1N4007 · F1 siguranță 1 A cu suport · buck reglabil 12 → ${b.pwrV} cu intrare de cel puțin 28 V (de ex. LM2596) · J1 baretă cu 2 pini și jumper · cablu adaptor Fiat 3 pini → OBD2 · mufă OBD2 tată cu fire libere. Opțional, pentru ulei: NTC 10 kΩ B3950, R2 2,2 kΩ, C3 100 nF. Opțional, pentru testul bateriei și al încărcării: R3 100 kΩ și R4 10 kΩ (1 %, 0,25 W), C4 100 nF.</p>
           <h3>Cablajul spre scuter</h3>
           <p>Mufa scuterului → cablul adaptor Fiat / Alfa / Lancia 3 pini → mufa lui OBD2 mamă → mufa interfeței, OBD2 tată cu fire libere. Culorile firelor de la mufa tată nu sunt standard: găsește cu ohmmetrul firele pinilor 4, 5, 7 și 16 (numerele sunt pe fața mufei) și izolează-le pe celelalte.</p>
           <h3>Înainte de prima pornire (2 minute)</h3>
           <ol style="padding-left:18px">
-            <li>ESP32 și L9637D scoase din soclu, cablul scos din scuter. Ohmmetrul: între pinii 6 și 7 ai soclului L9637D ≈ 510 Ω (500 Ω cu 2 × 1 kΩ); între pinul 5 al soclului și firele 4 / 5 ale mufei OBD ≈ 0 Ω.</li>
-            <li>Cablul în scuter, contactul pus. Voltmetrul, față de masă: ieșirea buck-ului = 5,0 V; pinul 7 al soclului = tensiunea bateriei minus ≈ 0,7 V (dioda). Dacă ai 0 V: siguranța, sensul diodei sau firul 15 / 16. Cu divizorul montat (ESP32 scos): pe pinul GPIO35 al soclului ≈ tensiunea bateriei / 11 (12,6 V → 1,15 V).</li>
-            <li>Contactul oprit, pui L9637D și ESP32, apoi te conectezi din aplicație. Autotestul din <a href="#/jurnal">Jurnal</a> verifică singur lanțul TX → K → RX și îți spune ce fir lipsește.</li>
+            <li>${b.short} și L9637D scoase din soclu, cablul scos din scuter. Ohmmetrul: între pinii 6 și 7 ai soclului L9637D ≈ 510 Ω (500 Ω cu 2 × 1 kΩ); între pinul 5 al soclului și firele 4 / 5 ale mufei OBD ≈ 0 Ω.</li>
+            <li>Cablul în scuter, contactul pus. Voltmetrul, față de masă: ieșirea buck-ului = ${b.pwrV}; pinul 7 al soclului = tensiunea bateriei minus ≈ 0,7 V (dioda). Dacă ai 0 V: siguranța, sensul diodei sau firul 15 / 16. Cu divizorul montat (placa scoasă): pe pinul ${b.bat} al soclului ≈ tensiunea bateriei / 11 (12,6 V → 1,15 V).</li>
+            <li>Contactul oprit, pui L9637D și ${b.short}, apoi te conectezi din aplicație. Autotestul din <a href="#/jurnal">Jurnal</a> verifică singur lanțul TX → K → RX și îți spune ce fir lipsește.</li>
           </ol>
-          <p><b>J1:</b> scoate jumperul când legi ESP32 la USB. Espressif cere o singură sursă de alimentare odată (USB sau pinul 5V). Pe scuter folosești Bluetooth și J1 rămâne pus.</p>
+          <p><b>J1:</b> ${b.j1}</p>
         </div>
       </article>
       <article class="card s6"><div class="card-t">Mufa de diagnoză a scuterului</div>
@@ -273,12 +277,12 @@ export default {
         </div>
       </article>
       <article class="card s6"><div class="card-t">Senzor de ulei propriu (opțional)</div>
-        <div style="margin-top:10px;color:var(--ink-1)">${NTC}</div>
+        <div style="margin-top:10px;color:var(--ink-1)">${ntc(b)}</div>
         <div class="prose">
-          <p>O sondă NTC de 10 kΩ (B3950) între <b>GPIO34</b> și masă și un rezistor de <b>2,2 kΩ</b> de la 3V3 la GPIO34. Condensatorul de 100 nF lângă ESP32 filtrează zgomotul de la aprindere. O sondă cu un singur fir (carcasa la masă) merge direct: firul la GPIO34, carcasa pe motor.</p>
-          <p>Tensiuni așteptate: 40 °C ≈ 2,33 V · 60 °C ≈ 1,75 V · 80 °C ≈ 1,21 V · 100 °C ≈ 0,79 V · 130 °C ≈ 0,42 V. Zona precisă a ADC-ului ESP32 (≈ 0,15–2,45 V) acoperă astfel cam 35–150 °C, exact zona utilă pentru ulei.</p>
+          <p>O sondă NTC de 10 kΩ (B3950) între <b>${b.oil}</b> și masă și un rezistor de <b>2,2 kΩ</b> de la 3V3 la ${b.oil}. Condensatorul de 100 nF lângă placă filtrează zgomotul de la aprindere. O sondă cu un singur fir (carcasa la masă) merge direct: firul la ${b.oil}, carcasa pe motor.</p>
+          <p>Tensiuni așteptate: 40 °C ≈ 2,33 V · 60 °C ≈ 1,75 V · 80 °C ≈ 1,21 V · 100 °C ≈ 0,79 V · 130 °C ≈ 0,42 V.${b.id === 'devkit' ? ' Zona precisă a ADC-ului ESP32 (≈ 0,15–2,45 V) acoperă astfel cam 35–150 °C, exact zona utilă pentru ulei.' : ''}</p>
           <p>Activezi senzorul în <a href="#/setari">Setări</a> › Senzor extern. Pentru altă sondă, treci R25 și Beta din fișa ei sau folosește modul liniar.</p>
-          <p><b>Niciodată peste 3,3 V pe GPIO34.</b> Nu lega senzorul unui ceas de bord în paralel: le strici citirea amândurora.</p>
+          <p><b>Niciodată peste 3,3 V pe ${b.oil}.</b> Nu lega senzorul unui ceas de bord în paralel: le strici citirea amândurora.</p>
         </div>
       </article>
       <article class="card s6"><div class="card-t">Bordul</div>
@@ -299,7 +303,7 @@ export default {
           <p>Pagina <a href="#/moto">Motocicletă</a> merge dincolo de calculatorul de motor:</p>
           <ul>
             <li><b>Celelalte module de pe linia K.</b> Scanarea încearcă pe rând adresele 01–EF cu fast init (≈ 2 minute) și listează tot ce răspunde. Fiecare modul găsit (de exemplu ABS-ul, la modelele care îl au cu diagnoză pe linia K) își spune numele prin identificarea 1A, iar erorile lui se citesc și se șterg ca la MIU. Rolul (ABS, imobilizator, bord) e dedus doar din acest nume: adresele nu au o alocare publică sigură.</li>
-            <li><b>Instalația electrică.</b> Cu divizorul R3 / R4 / C4 pe GPIO35, interfața măsoară bateria în repaus, scăderea la demaror (captură rapidă de 6 s, medii pe 20 ms) și încărcarea la ralanti și la ~5000 rot/min, cu verdicte după pragurile Yuasa și ale manualelor de service Piaggio / Vespa (sursele sunt în pagină).</li>
+            <li><b>Instalația electrică.</b> Cu divizorul R3 / R4 / C4 pe ${b.bat}, interfața măsoară bateria în repaus, scăderea la demaror (captură rapidă de 6 s, medii pe 20 ms) și încărcarea la ralanti și la ~5000 rot/min, cu verdicte după pragurile Yuasa și ale manualelor de service Piaggio / Vespa (sursele sunt în pagină).</li>
             <li><b>Raportul</b>: totul într-un text de copiat sau de descărcat, cu ce nu a fost verificat.</li>
           </ul>
           <p>Pe linia K e o singură sesiune odată: cât lucrezi cu alt modul, valorile live ale motorului se opresc, iar aplicația revine singură la motor la final sau când ieși din pagină.</p>
@@ -338,7 +342,7 @@ export default {
             <li>Autotestul interfeței (linia K, bucla TX → RX, ecoul la 10400 baud), cu defecte simulate: lipsă 12 V, TX întrerupt, ecou greșit.</li>
             <li>Explicația fiecărui cod de eroare cunoscut (gravitate, efect, sfat) și starea lui (activ acum / memorat).</li>
             <li>Bordul: martorii și verdictul general pe datele simulatorului, viteza din GPS (locație simulată) și cursa.</li>
-            <li>Codul firmware-ului se compilează pentru ESP32 la fiecare modificare.</li>
+            <li>Codul firmware-ului se compilează pentru ESP32 DevKit și pentru Arduino Nano ESP32 la fiecare modificare.</li>
           </ul>
           <h3>De confirmat pe scuterul tău</h3>
           <ul>
@@ -356,7 +360,7 @@ export default {
             <li>Experimentul de turație din Învățare se face <b>pe cricul central</b>: roata din spate se învârte.</li>
             <li>Nu folosi scanarea sau comenzile RAW în mers.</li>
             <li>Modul RAW expert (RAW!) poate modifica ECU-ul. Evită-l dacă nu știi exact ce trimiți.</li>
-            <li>Siguranță de 1 A pe +12 V-ul interfeței, iar GPIO34 și GPIO35 niciodată peste 3,3 V (pe GPIO35 doar prin divizorul 100 kΩ / 10 kΩ).</li>
+            <li>Siguranță de 1 A pe +12 V-ul interfeței, iar ${b.oil} și ${b.bat} niciodată peste 3,3 V (pe ${b.bat} doar prin divizorul 100 kΩ / 10 kΩ).</li>
             <li>Testul de încărcare la 5000 rot/min se face tot pe cricul central, cu roata din spate liberă.</li>
             <li>Interfața nu trimite nimic pe linia K până nu te conectezi din aplicație.</li>
           </ul>

@@ -255,7 +255,7 @@ export class Session extends Emitter {
     if (this.pollWanted) this.startPoll().catch(() => {});
   }
 
-  // Intrarea pentru tensiunea bateriei (GPIO35) e pornita din Setari: interfata o tine minte, dar
+  // Intrarea pentru tensiunea bateriei (A1 / GPIO35) e pornita din Setari: interfata o tine minte, dar
   // aplicatia e cea care stie daca divizorul e montat.
   _syncCfg(m) {
     if (this.demo || !this.model.dev || !this.model.dev.vbat || m.vb === undefined) return;

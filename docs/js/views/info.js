@@ -3,6 +3,7 @@ import { ktestVerdict } from '../ktest.js';
 import { PIDS, pidHex } from '../obd.js';
 import { asciiOf, esc, hexToBytes, timeStr } from '../util.js';
 import { ktestList } from './common.js';
+import { boardFromHello } from '../board.js';
 
 // Optiunile 1A xx din KWP2000 (ISO 14230-3 / SSF 14230-3); aceleasi nume ca identificatorii UDS F187…F19D.
 const OPT = {
@@ -75,7 +76,7 @@ export default {
       const prof = m.cfg && kb && kb.kp >= 0 && m.cfg.profiles ? m.cfg.profiles[kb.kp] : null;
       const kv = [
         ['Interfață', L ? `${{ ble: 'Bluetooth', serial: 'USB', demo: 'Demo (WebAssembly)' }[L.kind]} — ${esc(L.label || '')}` : 'neconectată'],
-        ['Firmware', m.dev ? `${esc(m.dev.dev)} ${esc(m.dev.fw)} (protocol ${m.dev.proto})` : '—'],
+        ['Firmware', m.dev ? `${esc(m.dev.dev)} ${esc(m.dev.fw)} (protocol ${m.dev.proto})${boardFromHello(m.dev.board) ? ` · ${esc(m.dev.board)}` : ''}` : '—'],
         ['Stare', esc(m.st.s)],
         ['Legătură MIU', esc(m.st.link || '—')],
         ['Protocol găsit', prof ? esc(prof) : kb ? `#${kb.kp}` : m.st.demo ? 'simulator' : '—'],

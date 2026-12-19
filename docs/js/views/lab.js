@@ -1,6 +1,7 @@
 import { icon } from '../icons.js';
 import { nrcText } from '../dtc.js';
 import { esc, hexToBytes, timeStr } from '../util.js';
+import { board } from '../board.js';
 
 export default {
   id: 'laborator',
@@ -42,7 +43,7 @@ export default {
         <div class="opt"><div><b>P3 (ms între cereri)</b><span>0 = optimizat automat (8 / 25 / 55 ms).</span></div><input class="input" data-p3 type="number" min="0" max="250" value="${cfg.p3}" style="width:90px"></div>
         <div class="opt"><div><b>Ecou K-line</b><span>L9637D întoarce fiecare octet trimis — lasă pornit.</span></div><span class="switch"><input type="checkbox" data-echo ${cfg.echo ? 'checked' : ''}><i></i></span></div>
         <div class="opt"><div><b>Sesiune de diagnoză (10 81)</b><span>Cerută după inițializare; unele MIU o refuză (nu e grav).</span></div><span class="switch"><input type="checkbox" data-sess ${cfg.sess ? 'checked' : ''}><i></i></span></div>
-        <div class="opt"><div><b>Intrare analogică (GPIO34)</b><span>Citește mereu senzorul propriu (altfel doar în timpul citirii live, dacă e configurat în Setări).</span></div><span class="switch"><input type="checkbox" data-adc ${cfg.adc ? 'checked' : ''}><i></i></span></div>
+        <div class="opt"><div><b>Intrare analogică (${board().oil})</b><span>Citește mereu senzorul propriu (altfel doar în timpul citirii live, dacă e configurat în Setări).</span></div><span class="switch"><input type="checkbox" data-adc ${cfg.adc ? 'checked' : ''}><i></i></span></div>
         <div class="btns" style="margin-top:12px"><button class="btn dark" data-apply>${icon('save', 14)} Aplică</button><button class="btn" data-reconnect>${icon('refresh', 14)} Reconectează MIU</button></div>
       </article>
       <article class="card s6"><div class="card-h"><span class="card-t">Trafic</span><div class="btns"><label class="opt" style="padding:0;border:0;gap:8px"><span class="card-sub">valori live</span><span class="switch"><input type="checkbox" data-showlive><i></i></span></label><button class="btn sm" data-clr>Golește</button></div></div>

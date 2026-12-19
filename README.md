@@ -71,7 +71,7 @@ o gravitate. Pagina Erori are și codurile ledului imobilizatorului (1 / 2 / 3 c
   de identificare: adresele K-line nu au o alocare publică pe care să ne putem baza;
 - **diagnoza completă** dintr-un buton: erorile MIU → scanarea → identificarea și erorile fiecărui modul →
   înapoi la citirea live a motorului;
-- **testul instalației electrice** (cu divizorul opțional pe GPIO35): bateria în repaus, scăderea la demaror
+- **testul instalației electrice** (cu divizorul opțional pe A1 / GPIO35): bateria în repaus, scăderea la demaror
   (captură de 6 s cu medii pe 20 ms), încărcarea la ralanti și la ~5000 rot/min, cu verdicte după pragurile
   Yuasa și ale manualelor de service Piaggio / Vespa (vezi [Surse](#surse));
 - **raportul**: totul într-un text de copiat sau de descărcat, inclusiv ce nu a fost verificat.
@@ -93,28 +93,28 @@ singură la motor.
 
 | Piesă | Rol |
 |---|---|
-| ESP32 DevKit (ESP32-WROOM-32) | microcontrolerul (Bluetooth LE + USB) |
+| **Arduino Nano ESP32** (ABX00083, ESP32-S3) sau ESP32 DevKit (ESP32-WROOM-32) | microcontrolerul (Bluetooth LE + USB); firmware-ul e același, pinii diferă |
 | L9637D (SO-8) | transceiver pentru linia K |
 | rezistor 510 Ω, de preferat 0,5 W | pull-up pe linia K (între K și VS) |
 | diodă 1N4007 | protecție la inversarea polarității pe +12 V |
 | 2 condensatoare 100 nF | decuplare VS și VCC |
-| convertor buck 12 → 5 V (≥ 500 mA, intrare de cel puțin 28 V, de ex. LM2596) | alimentarea ESP32 |
+| convertor buck reglabil (≥ 500 mA, intrare de cel puțin 28 V, de ex. LM2596) | alimentarea plăcii: 12 → 7,5 V pe VIN la Nano ESP32, 12 → 5 V pe 5V la DevKit |
 | siguranță 1 A cu suport | pe +12 V, lângă mufa OBD2 |
-| baretă cu 2 pini și jumper (J1) | întrerupe 5 V spre ESP32 când placa e legată la USB |
+| baretă cu 2 pini și jumper (J1) | întrerupe alimentarea plăcii când e legată la USB |
 | cablu adaptor Fiat / Alfa / Lancia 3 pini → OBD2 (mamă) | legătura cu mufa de diagnoză a scuterului |
 | mufă OBD2 tată cu fire libere | mufa interfeței (pinii 16, 7, 4 și 5) |
-| opțional: sondă NTC 10 kΩ B3950, rezistor 2,2 kΩ, condensator 100 nF | temperatura uleiului (GPIO34) |
-| opțional: rezistoare 100 kΩ și 10 kΩ (1 %), condensator 100 nF | tensiunea bateriei (GPIO35), pentru testul electric |
+| opțional: sondă NTC 10 kΩ B3950, rezistor 2,2 kΩ, condensator 100 nF | temperatura uleiului (A0 pe Nano ESP32, GPIO34 pe DevKit) |
+| opțional: rezistoare 100 kΩ și 10 kΩ (1 %), condensator 100 nF | tensiunea bateriei (A1 pe Nano ESP32, GPIO35 pe DevKit), pentru testul electric |
 
 ## Conexiuni
 
 | L9637D | Se leagă la | Observații |
 |---|---|---|
-| 1 RX | ESP32 **GPIO16** | cu VCC = 3,3 V iese la 3,3 V, deci nu trebuie adaptor de nivel |
+| 1 RX | **D2** (Nano ESP32) · **GPIO16** (DevKit) | cu VCC = 3,3 V iese la 3,3 V, deci nu trebuie adaptor de nivel |
 | 2 LO | — | neconectat |
-| 3 VCC | ESP32 **3V3** | plus 100 nF la masă, lângă cip |
-| 4 TX | ESP32 **GPIO17** | intrare de la ESP32 |
-| 5 GND | masă comună | ESP32, buck și masa scuterului |
+| 3 VCC | **3V3** al plăcii | plus 100 nF la masă, lângă cip |
+| 4 TX | **D3** (Nano ESP32) · **GPIO17** (DevKit) | intrare de la placă |
+| 5 GND | masă comună | GND al plăcii, buck și masa scuterului |
 | 6 K | **pinul K al mufei de diagnoză** | plus rezistorul de 510 Ω între K și VS |
 | 7 VS | +12 V prin 1N4007 | plus 100 nF la masă; siguranță de 1 A pe +12 V |
 | 8 LI | — | neconectat |
@@ -123,15 +123,18 @@ singură la motor.
   L9637D pin 7, rezistorul de 510 Ω, condensatorul de pe VS și intrarea convertorului. La unele cabluri Fiat,
   +12 V vine pe pinul 15 în loc de 16: atunci folosești firul 15.
 - **Linia K:** pinul 7 al mufei OBD2 → L9637D pin 6. **Masa:** pinii 4 și 5 → masa comună.
-- **ESP32** se alimentează din convertorul 12 → 5 V (reglat la 5,0 V înainte), prin jumperul J1, pe pinul 5V/VIN.
-  Scoate J1 când legi ESP32 la USB: Espressif cere o singură sursă de alimentare odată (USB sau pinul 5V).
-- **Alți pini?** Dacă placa ta are GPIO16/17 ocupați (de ex. un modul WROVER), îi schimbi în
-  `firmware/PiaggioMIU/config.h`.
+- **Placa** se alimentează din convertorul buck, prin jumperul J1:
+  - **Arduino Nano ESP32** pe pinul **VIN**, cu buck-ul reglat la **7,5 V** înainte. Nano ESP32 nu are intrare
+    de 5 V: VBUS e doar ieșire de la USB, iar fișa tehnică dă 7 V ca tensiune tipică pe VIN.
+  - **ESP32 DevKit** pe pinul **5V / VIN**, cu buck-ul reglat la **5,0 V** înainte.
+  - Scoate J1 când legi placa la USB, ca să fie o singură sursă odată (la DevKit, Espressif o cere explicit).
+- **Alți pini?** Îi schimbi în `firmware/PiaggioMIU/config.h`, separat pentru fiecare placă (de ex. un DevKit cu
+  modul WROVER are GPIO16/17 ocupați).
 - **Rezistorul de 0,5 W:** dacă linia K ajunge din greșeală la masă, prin el trec ~27 mA la 14 V,
   adică ~0,4 W. Un rezistor de 0,25 W s-ar supraîncălzi.
 - La fiecare conectare, firmware-ul verifică singur lanțul TX → K → RX și îți spune în Jurnal ce fir lipsește.
 
-Schema completă, de la mufa scuterului la ESP32, cu tabelul tuturor firelor și verificarea dinaintea primei
+Schema completă, de la mufa scuterului la placă (pentru Nano ESP32 sau DevKit, după placa aleasă în Setări), cu tabelul tuturor firelor și verificarea dinaintea primei
 porniri, e în aplicație, la [Ajutor](https://victorrgfxx-afk.github.io/piaggio-miu/#/ajutor).
 
 ### Mufa de diagnoză
@@ -158,44 +161,53 @@ folosire sau alimenteaz-o de pe un +12 V care vine doar pe contact.
 
 ### Senzor de ulei propriu (opțional)
 
-Sondă NTC 10 kΩ (B3950) între **GPIO34** și masă, rezistor de **2,2 kΩ** de la 3V3 la GPIO34 și un
-condensator de 100 nF între GPIO34 și masă, lângă ESP32 (filtrează zgomotul de la aprindere). O sondă cu un
+Sondă NTC 10 kΩ (B3950) între pinul senzorului (**A0** pe Nano ESP32, **GPIO34** pe DevKit) și masă, rezistor
+de **2,2 kΩ** de la 3V3 la același pin și un condensator de 100 nF între pin și masă, lângă placă (filtrează
+zgomotul de la aprindere). O sondă cu un
 singur fir (carcasa la masă) merge direct.
 
 Tensiuni așteptate (calculate cu ecuația Beta): 40 °C ≈ 2,33 V · 60 °C ≈ 1,75 V · 80 °C ≈ 1,21 V ·
-100 °C ≈ 0,79 V · 130 °C ≈ 0,42 V. Zona precisă a ADC-ului ESP32 la atenuarea de 11 dB (≈ 0,15–2,45 V)
-acoperă astfel cam 35–150 °C. Prin sondă trec cel mult ~1,4 mA, deci încălzirea proprie e neglijabilă.
+100 °C ≈ 0,79 V · 130 °C ≈ 0,42 V. Pe ESP32 clasic, zona precisă a ADC-ului la atenuarea de 11 dB
+(≈ 0,15–2,45 V) acoperă astfel cam 35–150 °C. Prin sondă trec cel mult ~1,4 mA, deci încălzirea proprie e neglijabilă.
 
 Senzorul se activează în aplicație: **Setări → Senzor extern → NTC**. Pentru altă sondă treci R25 și Beta
 din fișa ei, iar pentru un senzor cu ieșire în tensiune folosești modul liniar (`a × mV + b`).
-**GPIO34 nu suportă mai mult de 3,3 V.**
+**Pinul senzorului (A0 / GPIO34) nu suportă mai mult de 3,3 V.**
 
 ### Tensiunea bateriei (opțional, pentru testul electric)
 
 Divizor de pe **+12 V-ul de după siguranță, înainte de diodă** (ca să măsori bateria fără căderea de ≈ 0,7 V a
-diodei): **R3 100 kΩ** de la +12 V la **GPIO35**, **R4 10 kΩ** și **C4 100 nF** de la GPIO35 la masă, lângă ESP32.
-Raportul e 11: 12,6 V → ≈ 1,15 V pe pin; domeniul precis al ADC-ului (până la 2450 mV) ajunge până la ≈ 27 V.
+diodei): **R3 100 kΩ** de la +12 V la pinul divizorului (**A1** pe Nano ESP32, **GPIO35** pe DevKit), **R4 10 kΩ**
+și **C4 100 nF** de la același pin la masă, lângă placă. Raportul e 11: 12,6 V → ≈ 1,15 V pe pin; pe ESP32 clasic,
+domeniul precis al ADC-ului (până la 2450 mV) ajunge până la ≈ 27 V.
 Prin divizor trec ≈ 0,12 mA.
 
 Se activează în aplicație: **Setări → Tensiune baterie → Divizor montat** (interfața ține minte setarea).
 Pentru precizie, măsoară cu multimetrul la bornele bateriei și scrie valoarea la „Calibrare”: fără ea, abaterea
-vine din toleranța rezistențelor și a ADC-ului. **GPIO35 nu suportă mai mult de 3,3 V**: leagă-l la +12 V
-doar prin divizor.
+vine din toleranța rezistențelor și a ADC-ului. **Pinul divizorului (A1 / GPIO35) nu suportă mai mult de 3,3 V**:
+leagă-l la +12 V doar prin divizor.
 
 ## Firmware
 
 Ai trei variante. Toate pornesc de la aceleași surse, `firmware/PiaggioMIU/`.
 
-1. **Din browser**, pe pagina **Firmware** a aplicației publicate.
+1. **Din browser**, pe pagina **Firmware** a aplicației publicate, **doar pentru ESP32 DevKit** (ESP32 clasic).
    - Merge în Chrome sau Edge pe calculator, cu ESP32 legat prin USB.
    - Folosește ESP Web Tools, încărcat de pe unpkg.com, deci are nevoie de internet.
+   - Arduino Nano ESP32 are alt cip (ESP32-S3) și se încarcă prin DFU: pentru el folosești Arduino IDE.
 2. **Arduino IDE:**
    1. Preferences → Additional boards manager URLs:
       `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
    2. Boards Manager → **esp32 by Espressif Systems**, versiunea **3.2.0** (cea compilată în CI).
    3. Library Manager → **NimBLE-Arduino** **2.6.0**.
-   4. Placa **ESP32 Dev Module**, schema de partiții implicită.
-   5. Deschide `firmware/PiaggioMIU/PiaggioMIU.ino`, apoi Upload.
+   4. Placa:
+      - **Arduino Nano ESP32** (din pachetul esp32), cu **Tools → Pin Numbering → By GPIO number (legacy)**.
+        Cu esp32 3.2.0, varianta implicită „By Arduino pin” nu compilează nici exemplul Blink
+        ([firul de pe forumul Arduino](https://forum.arduino.cc/t/esp32-core-3-2-0-gives-many-compile-errors-with-by-arduino-pin-setting/1374758)).
+        Upload-ul merge prin DFU; dacă placa nu e găsită, apasă RST de două ori (LED-ul verde pulsează încet).
+      - **ESP32 Dev Module** pentru DevKit, cu schema de partiții implicită.
+   5. Deschide `firmware/PiaggioMIU/PiaggioMIU.ino`, apoi Upload. În Serial Monitor (115200, New Line),
+      `HELLO` răspunde cu versiunea și placa (`"board":"Arduino Nano ESP32"`).
 3. **arduino-cli**, exact ca în CI. Fiecare comandă separat:
 
 ```bash
@@ -206,19 +218,29 @@ arduino-cli core install esp32:esp32@3.2.0 --additional-urls https://espressif.g
 arduino-cli lib install "NimBLE-Arduino@2.6.0"
 ```
 
+Pentru Arduino Nano ESP32:
+
+```bash
+arduino-cli compile --fqbn esp32:esp32:nano_nora:PinNumbers=byGPIONumber --upload -p /dev/ttyACM0 firmware/PiaggioMIU
+```
+
+Pentru ESP32 DevKit:
+
 ```bash
 arduino-cli compile --fqbn esp32:esp32:esp32 --upload -p /dev/ttyUSB0 firmware/PiaggioMIU
 ```
 
-Firmware-ul ocupă **663 566 octeți (50 %)** din 1 310 720 de program și **37 996 octeți (11 %)** din
-327 680 de RAM.
+Firmware-ul ocupă pe Arduino Nano ESP32 **664 838 octeți (21 %)** din 3 145 728 de program și
+**54 364 octeți (16 %)** din 327 680 de RAM, iar pe ESP32 DevKit **663 606 octeți (50 %)** din 1 310 720 și
+**37 996 octeți (11 %)** din 327 680.
 
 ## Publicarea aplicației pe GitHub Pages
 
 Workflow-ul `.github/workflows/ci.yml` rulează la fiecare push:
 - testele (firmware pe PC și aplicația);
 - nucleul demo, compilat în WebAssembly;
-- compilarea firmware-ului pentru ESP32 și imaginea unică `PiaggioMIU.merged.bin`, pentru instalarea din browser.
+- compilarea firmware-ului pentru ESP32 DevKit și Arduino Nano ESP32, plus imaginea unică `PiaggioMIU.merged.bin`
+  (DevKit), pentru instalarea din browser.
 
 De pe ramura **`main`** publică aplicația pe GitHub Pages, cu firmware-ul compilat inclus.
 
@@ -317,7 +339,8 @@ de la adresa 0x28 există doar în demo: pe motocicleta ta, scanarea arată modu
 - Experimentul de turație și testul de încărcare la 5000 rot/min se fac pe **cricul central**.
 - Nu folosi scanarea sau comenzile RAW în mers.
 - Modul RAW expert (`RAW!`) poate modifica ECU-ul. Folosește-l doar dacă știi exact ce trimiți.
-- Siguranța de 1 A pe +12 V-ul interfeței; GPIO34 și GPIO35 niciodată peste 3,3 V (GPIO35 doar prin divizor).
+- Siguranța de 1 A pe +12 V-ul interfeței; pinii senzorului și ai divizorului (A0 / A1 pe Nano ESP32, GPIO34 /
+  GPIO35 pe DevKit) niciodată peste 3,3 V (pinul bateriei doar prin divizor).
 - Interfața nu trimite nimic pe linia K până nu te conectezi din aplicație.
 
 ## Pentru dezvoltare
@@ -387,6 +410,12 @@ Comenzi: `HELLO`, `KTEST` (autotestul interfeței), `CONNECT [K|S|A]`, `CONNECT 
   [manualul de service Vespa GTS 250 i.e.](https://www.manualslib.com/manual/986099/Vespa-Gts-250-I-E.html?page=81).
 - GPS: specificația W3C [Geolocation](https://www.w3.org/TR/geolocation/) (`coords.speed` în m/s, `accuracy` în metri).
 - Espressif, ghidul ESP32-DevKitC: placa se alimentează dintr-o singură sursă odată (USB, pinul 5V sau pinul 3V3).
+- Arduino Nano ESP32: [fișa tehnică ABX00083](https://docs.arduino.cc/resources/datasheets/ABX00083-datasheet.pdf)
+  (VIN, VBUS doar ieșire, pinii) și [manualul plăcii](https://docs.arduino.cc/tutorials/nano-esp32/cheat-sheet/)
+  (pinii, modul de încărcare cu dublu RST); pachetul esp32 3.2.0, `boards.txt` (`nano_nora`: încărcare prin DFU,
+  `PinNumbers`, DTR și RTS active în Serial Monitor).
+- TinyUSB, [cdc_device.c](https://github.com/hathach/tinyusb/blob/master/src/class/cdc/cdc_device.c): portul USB
+  al plăcii Nano trimite date doar cât DTR e activ, de aceea aplicația îl lasă activ.
 - Cablul Fiat 3 pini → OBD2 pentru Vespa / Piaggio: FiCOM (obdtester.com), listele ECU-urilor Vespa și Piaggio.
 - Mufa cu 3 pini și locul ei: cablurile Marelli cu 3 pini pentru Piaggio / Vespa (de ex. Dimsport F32GN042B),
   fișa Carpedia pentru Beverly 300ie; MIU G3 pe linia K: Diagcode; MIU G4 pe CAN: aplicația Vespa Diag.

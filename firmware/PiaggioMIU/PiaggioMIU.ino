@@ -1,14 +1,20 @@
 // Piaggio MIU - punte de diagnoza ESP32 pentru ECU Magneti Marelli MIU (G1 / G2 / G3) de pe scutere
 // si motociclete Piaggio / Vespa / Gilera / Aprilia / Moto Guzzi (generatiile cu linie K, nu MIU G4 pe CAN).
 //
-// Hardware: ESP32 DevKit (WROOM-32) + L9637D pe linia K. Vezi PIAGGIO-MIU.md si aplicatia (Ajutor).
-//   L9637D pin 1 RX  -> GPIO16      pin 5 GND -> GND (masa scuterului)
-//   L9637D pin 3 VCC <- 3.3V        pin 6 K   -> linia K din mufa de diagnoza (+ 510R catre pin 7 VS)
-//   L9637D pin 4 TX  <- GPIO17      pin 7 VS  <- +12V prin dioda 1N4007 (+100nF la masa)
-//   Optional: tensiunea bateriei pe GPIO35 (100k spre +12V, 10k + 100nF spre masa), NTC ulei pe GPIO34.
+// Hardware: ESP32 DevKit (WROOM-32) sau Arduino Nano ESP32 + L9637D pe linia K. Vezi aplicatia (Ajutor).
+//                      DevKit   Nano ESP32
+//   L9637D pin 1 RX  -> GPIO16   D2       pin 5 GND -> GND (masa scuterului)
+//   L9637D pin 3 VCC <- 3.3V     3V3      pin 6 K   -> linia K din mufa de diagnoza (+ 510R catre pin 7 VS)
+//   L9637D pin 4 TX  <- GPIO17   D3       pin 7 VS  <- +12V prin dioda 1N4007 (+100nF la masa)
+//   Optional: baterie pe GPIO35 / A1 (100k spre +12V, 10k + 100nF spre masa), NTC ulei pe GPIO34 / A0.
 //
-// Biblioteci: placa "esp32" de la Espressif (3.x) si NimBLE-Arduino (2.x).
-// Placa in Arduino IDE: "ESP32 Dev Module". Comunicare: Bluetooth LE (aplicatia web) sau USB serial 115200.
+// Biblioteci: placa "esp32" de la Espressif (3.2.0) si NimBLE-Arduino (2.6.0).
+// Placa in Arduino IDE (Tools > Board > esp32): "ESP32 Dev Module" sau "Arduino Nano ESP32".
+// Comunicare: Bluetooth LE (aplicatia web) sau USB serial 115200.
+
+#if defined(ARDUINO_ARCH_ESP32) && !defined(ARDUINO_NANO_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32)
+#error "Placa nesuportata. In Arduino IDE alege Tools > Board > esp32 > ESP32 Dev Module (ESP32 clasic) sau Arduino Nano ESP32."
+#endif
 
 #include "config.h"
 #include "diag.h"
@@ -76,8 +82,15 @@ static void updateLed() {
 #endif
 }
 
+static void banner() {
+  Serial.println("{\"t\":\"log\",\"l\":\"i\",\"m\":\"PiaggioMIU " FW_VERSION
+                 " pornit. Comenzi: HELLO, KTEST, CONNECT [@xx], POLL ..., DTC, CLEAR, INFO, SCAN, MODSCAN, VCAP\"}");
+}
+
 void setup() {
+#if !(ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE)  // pe Nano ESP32 Serial e USB CDC (TinyUSB), fara buffer TX setabil
   Serial.setTxBufferSize(4096);
+#endif
   Serial.begin(115200);
 #if STATUS_LED_PIN >= 0
   pinMode(STATUS_LED_PIN, OUTPUT);
@@ -96,14 +109,21 @@ void setup() {
 
   g_cmdq = xQueueCreate(6, sizeof(ble::Line));
   ble::begin(DEVICE_NAME, g_cmdq);
-  Serial.println("{\"t\":\"log\",\"l\":\"i\",\"m\":\"PiaggioMIU " FW_VERSION
-                 " pornit. Comenzi: HELLO, KTEST, CONNECT [@xx], POLL ..., DTC, CLEAR, INFO, SCAN, MODSCAN, VCAP\"}");
+  banner();
 }
 
 void loop() {
   ble::Line l;
   while (g_cmdq && xQueueReceive(g_cmdq, &l, 0) == pdTRUE) g_diag->command(l.s);
   pollSerial();
+#if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
+  // USB nativ (Nano ESP32): ce se trimite cat portul e inchis se pierde, asa ca repetam bannerul
+  // cand il deschide Serial Monitor-ul sau aplicatia (DTR si RTS active).
+  static bool usbHost = false;
+  const bool host = (bool)Serial;
+  if (host && !usbHost) banner();
+  usbHost = host;
+#endif
   bool worked = g_diag->service();
   updateLed();
   if (!worked) delay(2);  // nimic de facut: lasam procesorul liber (BLE, watchdog)

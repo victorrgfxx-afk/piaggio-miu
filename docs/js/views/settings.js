@@ -1,3 +1,4 @@
+import { BOARDS, BOARD_IDS, board, boardFromHello, setBoard } from '../board.js';
 import { icon } from '../icons.js';
 import { PROFILE_APP, exportProfile, importProfile, validateProfile } from '../profiles.js';
 import { download } from '../recorder.js';
@@ -85,7 +86,7 @@ export default {
           <button class="btn sm danger" data-pdel>${icon('trash', 13)} Șterge profilul</button>
         </div>
       </article>
-      <article class="card s6"><div class="card-t">Senzor extern (GPIO34)</div>
+      <article class="card s6"><div class="card-t">Senzor extern (<span data-pin="oil">${esc(board().oil)}</span>)</div>
         <p class="card-sub">De obicei o sondă NTC pentru temperatura uleiului (montaj în Ajutor). Apare ca „Temperatură ulei” dacă MIU nu o trimite.</p>
         <div class="opt"><div><b>Tip</b><span>NTC = termistor cu divizor; liniar = senzor cu ieșire în tensiune.</span></div>
           <div class="seg" data-amode>${[
@@ -98,8 +99,8 @@ export default {
         <div class="grid" data-afields style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px"></div>
         <dl class="kv" data-apreview style="margin-top:14px"></dl>
       </article>
-      <article class="card s6"><div class="card-t">Tensiune baterie (GPIO35)</div>
-        <p class="card-sub">Divizorul de 100 kΩ / 10 kΩ (+ 100 nF) de pe +12 V al mufei de diagnoză spre GPIO35 (montaj în <a href="#/ajutor">Ajutor</a>). Pentru testul bateriei, al demarorului și al încărcării din pagina <a href="#/moto">Motocicletă</a>.</p>
+      <article class="card s6"><div class="card-t">Tensiune baterie (<span data-pin="bat">${esc(board().bat)}</span>)</div>
+        <p class="card-sub">Divizorul de 100 kΩ / 10 kΩ (+ 100 nF) de pe +12 V al mufei de diagnoză spre pinul <span data-pin="bat">${esc(board().bat)}</span> (montaj în <a href="#/ajutor">Ajutor</a>). Pentru testul bateriei, al demarorului și al încărcării din pagina <a href="#/moto">Motocicletă</a>.</p>
         <div class="opt"><div><b>Divizor montat</b><span data-vbstate>Interfața trimite tensiunea de 2 ori pe secundă.</span></div><span class="switch"><input type="checkbox" data-vbon ${settings.vbat && settings.vbat.on ? 'checked' : ''}><i></i></span></div>
         <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px">
           <label class="field"><span>Raportul divizorului</span><input class="input" data-vbratio inputmode="decimal"><small class="card-sub">(R3 + R4) / R4 — 11 pentru 100 k / 10 k</small></label>
@@ -109,6 +110,7 @@ export default {
         <div class="btns" style="margin-top:12px"><button class="btn sm" data-vbreset>${icon('refresh', 13)} Fără calibrare</button></div>
       </article>
       <article class="card s6"><div class="card-t">Conectare</div>
+        <div class="opt"><div><b>Placa interfeței</b><span>Schema, pinii și pașii din Firmware urmează placa. Firmware-ul 1.2.1 sau mai nou o spune singur la conectare.</span></div><select class="input" data-board style="width:auto">${BOARD_IDS.map((k) => `<option value="${k}" ${settings.board === k ? 'selected' : ''}>${esc(BOARDS[k].name)}</option>`).join('')}</select></div>
         <div class="opt"><div><b>Citire live automată</b><span>Pornește citirea parametrilor imediat ce MIU răspunde.</span></div><span class="switch"><input type="checkbox" data-autopoll ${settings.autoPoll ? 'checked' : ''}><i></i></span></div>
         <div class="opt"><div><b>Citește erorile la conectare</b><span>O singură dată, ca să vezi imediat dacă MIU are coduri memorate.</span></div><span class="switch"><input type="checkbox" data-autodtc ${settings.autoDtc !== false ? 'checked' : ''}><i></i></span></div>
         <div class="opt"><div><b>Caută singur identificatorii 21 xx</b><span>La un MIU fără profil, scanează 21 01…FE la prima conectare (cam un minut).</span></div><span class="switch"><input type="checkbox" data-autoscan ${settings.autoScan !== false ? 'checked' : ''}><i></i></span></div>
@@ -160,6 +162,11 @@ export default {
       settings.redline = v && v >= 3000 && v <= 15000 ? Math.round(v / 250) * 250 : DEFAULTS.redline;
       e.target.value = settings.redline;
       ctx.save();
+    });
+    onChange('[data-board]', (e) => {
+      settings.board = setBoard(e.target.value).id;
+      ctx.save();
+      root.querySelectorAll('[data-pin]').forEach((el) => (el.textContent = board()[el.dataset.pin] || el.textContent));
     });
     onChange('[data-bpaint]', (e) => {
       settings.paint = e.target.value;
@@ -331,7 +338,7 @@ export default {
     adcUi();
     preview();
 
-    // ---------------------------------------------------------- tensiunea bateriei (GPIO35)
+    // ---------------------------------------------------------- tensiunea bateriei (A1 pe Nano, GPIO35 pe DevKit)
     const vbc = () => ({ ...VBAT_DEFAULTS, ...(settings.vbat || {}) });
     const vbNow = () => (model.vbat && model.now() - model.vbat.at < 3000 ? model.vbat : null);
     const vbSync = () => {
@@ -551,12 +558,14 @@ export default {
     return {
       update() {
         const d = model.dev;
-        const fw = d ? `${d.dev || 'PiaggioMIU'} ${d.fw}${d.demo ? ' (demo)' : ''}` : ctx.link ? 'aștept răspuns…' : 'neconectată';
+        const fw = d ? `${d.dev || 'PiaggioMIU'} ${d.fw}${d.demo ? ' (demo)' : boardFromHello(d.board) ? ` · ${d.board}` : ''}` : ctx.link ? 'aștept răspuns…' : 'neconectată';
         if (fw !== lastFw) {
           lastFw = fw;
           const el = $('[data-fw]');
           if (el) el.textContent = fw;
         }
+        const bs = $('[data-board]'); // placa poate fi schimbata de HELLO (firmware 1.2.1+)
+        if (bs && bs.value !== settings.board && document.activeElement !== bs) bs.value = settings.board;
         preview();
         vbPreview();
       },

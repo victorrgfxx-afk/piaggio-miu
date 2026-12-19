@@ -8,8 +8,9 @@ const PROF_KEY = 'pmiu.profiles.v1';
 
 export const DEFAULTS = {
   theme: 'light',
+  board: 'nano', // placa interfetei: 'nano' (Arduino Nano ESP32) sau 'devkit' (ESP32 DevKit); HELLO o confirma
   adc: { ...ADC_DEFAULTS },
-  vbat: { ...VBAT_DEFAULTS }, // divizorul de pe GPIO35 (tensiunea bateriei), optional
+  vbat: { ...VBAT_DEFAULTS }, // divizorul pentru tensiunea bateriei (A1 pe Nano, GPIO35 pe DevKit), optional
   profileId: 'auto', // 'auto' = dupa identificarea ECU-ului
   lastProfileId: null,
   autoPoll: true,

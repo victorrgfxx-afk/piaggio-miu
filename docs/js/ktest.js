@@ -4,6 +4,7 @@
 // Fara DOM (ruleaza si in testele Node).
 import { fmtV } from './electrical.js';
 import { vbatVolts } from './sensors.js';
+import { board } from './board.js';
 
 // Sub atat, pe pinul de +12 V al interfetei practic nu e tensiune (doar zgomotul ADC-ului).
 const V_NONE = 2;
@@ -53,7 +54,7 @@ export function ktestVerdict(r, vbatCfg = null) {
     value: !loopRun ? 'netestat' : r.loop ? 'da' : 'nu',
     fix:
       loopRun && !r.loop
-        ? 'Semnalul de la ESP32 nu trage linia jos sau nu se vede înapoi. Verifică firul GPIO17 → L9637D pin 4 (TX), firul L9637D pin 1 (RX) → GPIO16, 3,3 V pe pinul 3 și masa pe pinul 5. Firele TX și RX inversate dau exact acest rezultat.'
+        ? `Semnalul de la ESP32 nu trage linia jos sau nu se vede înapoi. Verifică firul ${board().tx} → L9637D pin 4 (TX), firul L9637D pin 1 (RX) → ${board().rx} (${board().name}), 3,3 V pe pinul 3 și masa pe pinul 5. Firele TX și RX inversate dau exact acest rezultat.`
         : '',
   });
   const relRun = loopRun && !!r.loop;
@@ -79,7 +80,7 @@ export function ktestVerdict(r, vbatCfg = null) {
     fix: !echoRun || echoOk
       ? ''
       : r.ok === 0 && r.got === undefined
-        ? 'Pinul RX vede linia, dar portul serial al ESP32 nu primește niciun octet: firul de la L9637D pin 1 trebuie să fie la GPIO16 (RX2), iar firmware-ul trebuie să fie PiaggioMIU (pagina Firmware).'
+        ? `Pinul RX vede linia, dar portul serial al ESP32 nu primește niciun octet: firul de la L9637D pin 1 trebuie să fie la ${board().lbl.rx} (${board().name}), iar firmware-ul trebuie să fie PiaggioMIU (pagina Firmware).`
         : `Unii octeți se întorc greșit (ex. ${r.sent ? `0x${r.sent} → ${r.got ? `0x${r.got}` : 'nimic'}` : 'diferiți'}): zgomot sau masă comună slabă între ESP32, L9637D și scuter. Scurtează firele TX/RX, pune condensatorul C1 lângă pinul 3 și verifică lipiturile de masă.`,
   });
   const fail = items.find((x) => !x.ok && !x.skip && !x.warn);

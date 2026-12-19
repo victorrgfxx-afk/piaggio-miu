@@ -8,6 +8,7 @@ import { ktestVerdict } from '../ktest.js';
 import { srcLabel } from '../metrics.js';
 import { durStr, esc, fmt } from '../util.js';
 import { atIdle, linkState, mval, refs } from './common.js';
+import { board } from '../board.js';
 
 // Culorile scuterului (caroseria din spatele ceasului).
 export const PAINTS = [
@@ -260,7 +261,7 @@ export default {
       r['b-s'].className = `bc-st ${bv ? bv.level : ''}`;
       txt('b-s', bv ? bv.title : model.connected() || model.vbat ? 'Tensiunea nu e disponibilă' : 'Aștept datele');
       const bsrc = model.metric('batt');
-      txt('b-p', bv ? `${bv.text}${bsrc && bsrc.src ? ` Sursa: ${srcLabel(bsrc.src) === 'ESP32' ? 'interfața (GPIO35)' : srcLabel(bsrc.src)}.` : ''}` : 'Vine de la MIU (dacă e mapată) sau de la interfață, cu divizorul pe GPIO35 (Setări).');
+      txt('b-p', bv ? `${bv.text}${bsrc && bsrc.src ? ` Sursa: ${srcLabel(bsrc.src) === 'ESP32' ? `interfața (${board().bat})` : srcLabel(bsrc.src)}.` : ''}` : `Vine de la MIU (dacă e mapată) sau de la interfață, cu divizorul pe ${board().bat} (Setări).`);
 
       // cursa
       const T = ctx.trip;

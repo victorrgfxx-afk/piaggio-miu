@@ -1,7 +1,7 @@
 // Pagina Motocicleta: diagnoza intregii motociclete, nu doar a calculatorului de motor.
 //   1. diagnoza automata: erorile MIU, scanarea modulelor de pe linia K, identificarea si erorile fiecaruia
 //   2. modulele gasite, cu citire / stergere de erori pe rand (sesiune CONNECT @xx)
-//   3. testul ghidat al instalatiei electrice (baterie, demaror, incarcare), din tensiunea de pe GPIO35
+//   3. testul ghidat al instalatiei electrice (baterie, demaror, incarcare), din tensiunea de pe divizor (A1 / GPIO35)
 //   4. raportul text, de copiat sau de descarcat
 // Logica (pasi, asteptari, verdicte) e in moto.js si electrical.js, testate in Node; aici doar afisarea.
 import { kwpStatus, nrcText } from '../dtc.js';
@@ -12,6 +12,7 @@ import { download } from '../recorder.js';
 import { durStr, esc, fmt, timeStr } from '../util.js';
 import { APP_VERSION } from '../version.js';
 import { codeRow, errLine } from './dtc.js';
+import { board } from '../board.js';
 
 const hex2 = (a) => String(a || '').toUpperCase().padStart(2, '0');
 // durata unei adrese la scanare (ms): linia K reala (fast init masurat in testele firmware-ului; 5 baud =
@@ -116,7 +117,7 @@ export default {
       </article>
       <article class="card s12"><div class="card-t">Ce acoperă și ce nu</div>
         <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:10px">
-          <div class="card-sub"><b>Acoperă:</b> erorile, identificarea și valorile live ale calculatorului de motor (MIU); orice alt modul care răspunde cu KWP2000 pe aceeași linie K (de exemplu ABS-ul, la modelele care îl au cu diagnoză pe linia K); bateria în repaus și la demaror; încărcarea (statorul și regulatorul) — testul electric cere divizorul de tensiune de pe GPIO35 (2 rezistențe și un condensator, schema în <a href="#/ajutor">Ajutor</a>).</div>
+          <div class="card-sub"><b>Acoperă:</b> erorile, identificarea și valorile live ale calculatorului de motor (MIU); orice alt modul care răspunde cu KWP2000 pe aceeași linie K (de exemplu ABS-ul, la modelele care îl au cu diagnoză pe linia K); bateria în repaus și la demaror; încărcarea (statorul și regulatorul) — testul electric cere divizorul de tensiune de pe ${esc(board().bat)} (2 rezistențe și un condensator, schema în <a href="#/ajutor">Ajutor</a>).</div>
           <div class="card-sub"><b>Nu acoperă:</b> partea mecanică (compresie, jocul supapelor, cureaua și rolele variatorului, ambreiajul, frânele, anvelopele, suspensiile); modulele de pe alt fir sau pe CAN (de exemplu MIU G4 / Euro 5); testele de actuatori (injector, pompă, ventilator), nepublicate pentru MIU; becurile și consumatorii, care se verifică vizual. Verdictele electrice sunt orientative: un multimetru la bornele bateriei și manualul de service rămân referința.</div>
         </div>
       </article>
@@ -357,9 +358,9 @@ export default {
         h += note(
           'warn',
           'battery',
-          'Montează divizorul de tensiune pe GPIO35 (100 kΩ + 10 kΩ + 100 nF, schema în <a href="#/ajutor">Ajutor</a>), apoi pornește-l în <a href="#/setari">Setări → Tensiune baterie</a>. Fără el, aplicația nu poate măsura bateria.',
+          `Montează divizorul de tensiune pe ${esc(board().bat)} (100 kΩ + 10 kΩ + 100 nF, schema în <a href="#/ajutor">Ajutor</a>), apoi pornește-l în <a href="#/setari">Setări → Tensiune baterie</a>. Fără el, aplicația nu poate măsura bateria.`,
         );
-      else if (es === 'nodata') h += note('', 'clock', 'Aștept tensiunea de la interfață… Dacă nu apare în câteva secunde, verifică divizorul și firul spre GPIO35.');
+      else if (es === 'nodata') h += note('', 'clock', `Aștept tensiunea de la interfață… Dacă nu apare în câteva secunde, verifică divizorul și firul spre ${esc(board().bat)}.`);
       else if (block) h += note('warn', 'alert', esc(block));
       if (E.error) h += note('bad', 'alert', esc(E.error));
       if (model.st.demo) h += `<p class="card-sub" style="margin-top:10px">Demo: asistentul comandă simulatorul (oprește motorul, îl pornește, turează) — nu ai nimic de făcut.</p>`;

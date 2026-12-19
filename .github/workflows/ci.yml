@@ -65,6 +65,12 @@ jobs:
           arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default \
             --output-dir build firmware/PiaggioMIU
           ls -la build
+      - name: Compilare (Arduino Nano ESP32, Pin Numbering = By GPIO number)
+        run: |
+          # cu esp32 3.2.0, varianta implicita "By Arduino pin" nu compileaza pe nano_nora (nici Blink)
+          arduino-cli compile --fqbn esp32:esp32:nano_nora:PinNumbers=byGPIONumber --warnings default \
+            --output-dir build-nano firmware/PiaggioMIU
+          ls -la build-nano
       - name: Imagine unica pentru instalarea din browser (offset 0)
         run: |
           pip install --quiet esptool==4.8.1

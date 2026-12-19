@@ -17,6 +17,7 @@ const FILES = [
   'icons/icon-512.png',
   'icons/icon-maskable-512.png',
   'js/app.js',
+  'js/board.js',
   'js/bord.js',
   'js/charts.js',
   'js/cluster.js',

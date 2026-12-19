@@ -1,5 +1,6 @@
 // Controlerul aplicatiei Piaggio MIU: navigare, conectare (BLE / USB / demo), starea globala.
 // Logica de diagnoza (identificare, profil, descoperire, citire, erori) e in session.js (testata in Node).
+import { board, boardFromHello, setBoard } from './board.js';
 import { ElecTest } from './electrical.js';
 import { Gps } from './gps.js';
 import { icon } from './icons.js';
@@ -17,6 +18,7 @@ import { VIEWS } from './views/index.js';
 import { Wizard } from './wizard.js';
 
 const settings = loadSettings();
+settings.board = setBoard(settings.board).id; // pinii din schema si din mesaje urmeaza placa interfetei
 const model = new Model({ settings });
 const profiles = new ProfileStore();
 const rec = new Recorder(model);
@@ -53,7 +55,7 @@ const ctx = {
 };
 ctx.wizard = new Wizard({ model, session, demo: isDemo });
 ctx.moto = new Moto({ model, session }); // restul motocicletei: modulele de pe linia K
-ctx.elec = new ElecTest({ model, session, demo: isDemo }); // bateria si incarcarea (GPIO35)
+ctx.elec = new ElecTest({ model, session, demo: isDemo }); // bateria si incarcarea (divizorul de pe A1 / GPIO35)
 ctx.gps = new Gps({ model }); // viteza din GPS-ul telefonului, cand MIU nu o da
 ctx.trip = new Trip({ model }); // parcursul (cursa), din viteza
 ctx.gps.on('fix', () => (dirty = true));
@@ -184,9 +186,23 @@ async function disconnect(silent = false, foreign = false) {
   if (!silent) setTimeout(applyUpdate, 500);
 }
 
+// Placa interfetei, spusa de firmware-ul 1.2.1+ in HELLO: o tinem minte, iar pinii din aplicatie o urmeaza.
+function onBoard(name) {
+  const id = boardFromHello(name); // null: firmware vechi sau simulatorul din demo
+  if (!id || id === settings.board) return;
+  settings.board = setBoard(id).id;
+  ctx.save();
+  $$('[data-pin]').forEach((el) => (el.textContent = board()[el.dataset.pin] || el.textContent));
+  if (currentView && (currentView.id === 'ajutor' || currentView.id === 'firmware')) route();
+  toast(`Placa interfeței: ${board().name}. Schema și pinii din aplicație s-au potrivit după ea.`, '', 6000);
+}
+
 // mesaje pentru utilizator
 model.on('msg', (m) => {
-  if (m.t === 'hello') clearTimeout(helloTimer);
+  if (m.t === 'hello') {
+    clearTimeout(helloTimer);
+    onBoard(m.board);
+  }
   else if (m.t === 'st') onDeviceState(m);
   else if (m.t === 'err') toast(`${m.c}: ${m.m}`, 'warn');
   else if (m.t === 'log' && (m.l === 'w' || m.l === 'e')) toast(m.m, m.l === 'e' ? 'bad' : 'warn', 6000);

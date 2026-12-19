@@ -5,6 +5,7 @@
 import { explain, kwpStatus, obdCode } from './dtc.js';
 import { ELEC_STEPS, fmtV } from './electrical.js';
 import { Emitter } from './util.js';
+import { boardFromHello } from './board.js';
 
 const T_CONNECT = 30000; // conectare la un modul (fast init + init 5 baud, mai multe variante)
 const T_INFO = 45000; // identificare (pana la ~20 de cereri 1A xx)
@@ -297,7 +298,7 @@ export function buildReport({ model, elec = null, moto = null, settings = {}, ap
   L.push(`RAPORT DE DIAGNOZĂ${demo ? ' — MOD DEMO (date simulate, nu de la o motocicletă)' : ''}`);
   L.push(`Data: ${dt}`);
   if (settings.vehicle) L.push(`Vehicul: ${settings.vehicle.name || '—'} · ${settings.vehicle.engine || ''}`.trim());
-  if (model.dev) L.push(`Interfață: ${model.dev.dev || 'PiaggioMIU'} firmware ${model.dev.fw}${app ? ` · aplicația ${app}` : ''}`);
+  if (model.dev) L.push(`Interfață: ${model.dev.dev || 'PiaggioMIU'} firmware ${model.dev.fw}${boardFromHello(model.dev.board) ? ` pe ${model.dev.board}` : ''}${app ? ` · aplicația ${app}` : ''}`);
   L.push('');
 
   // 1. calculatorul de motor
